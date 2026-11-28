@@ -1,3 +1,4 @@
+
 'use strict';
 
 module.exports = {
@@ -7,14 +8,29 @@ module.exports = {
     usage: 'ping',
 
     async execute({ reply }) {
-        await reply(
-            '╭━━━〔 🏓 SCANTY MD BOT 〕━━━╮\n' +
-            '│\n' +
-            '│  ⚡ PONG\n' +
-            '│  ├─ Status: Online\n' +
-            '│  └─ Response: Ready\n' +
-            '│\n' +
-            '╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯'
-        );
+        const start = Date.now();
+
+        const message =
+`╭━━〔 ✦ SCANTY MD BOT ✦ 〕━━╮
+
+        🏓 *PONG!*
+
+━━━━━━━━━━━━━━━━━━━━
+
+  🟢 *SYSTEM STATUS*
+  ├─ Status: Online
+  ├─ WhatsApp: Connected
+  ├─ Response: Active
+  └─ Speed: ${Date.now() - start} ms
+
+━━━━━━━━━━━━━━━━━━━━
+
+  💎 *SCANTY MD BOT*
+
+       _Fast • Stable • Reliable_
+
+╰━━━━━━━━━━━━━━━━━━━━╯`;
+
+        await reply(message);
     }
 };
