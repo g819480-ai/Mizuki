@@ -2,46 +2,38 @@
 'use strict';
 
 const confessions = [
-    'Sometimes I open WhatsApp just to see if someone is online. 👀',
-    'I have typed a message, deleted it, and pretended nothing happened. 😭',
-    'I sometimes laugh at my own jokes. 😂',
-    'I have checked someone’s status more than once. 💀',
-    'I act like I don't care, but I actually do. 🥲',
-    'I have forgotten why I opened my phone. 📱',
-    'I sometimes imagine conversations before they happen. 🤣',
-    'I have ignored a message while being online. 😅',
-    'I secretly enjoy attention. 🙈',
-    'I have stalked a profile picture without saying hello. 👀',
-    'I have stayed awake longer than planned just chatting. 🌙',
-    'I sometimes pretend to be busy to avoid conversations. 😂'
+    "I act like I don't care, but I actually do. 🥲",
+    "Sometimes I miss people I no longer talk to. 💔",
+    "I overthink messages before sending them. 😭",
+    "I smile even when I'm not okay. 🥺",
+    "I wish I could turn back time and fix some mistakes. ⏳",
+    "I get attached faster than I should. ❤️",
+    "Sometimes silence hurts more than words. 😔",
+    "I pretend to be strong, but I have my weak moments. 🫂",
+    "I still remember conversations that others have forgotten. 💭",
+    "I wish someone would ask if I'm really okay. 🥹",
+    "I sometimes check my phone hoping for a message. 📱",
+    "I forgive people, but I don't forget how they made me feel. 🖤",
+    "I laugh a lot to hide what I'm going through. 😂",
+    "I wish I could explain how I feel without saying a word. 🤍",
+    "I sometimes feel lonely even when I'm surrounded by people. 🌙"
 ];
 
 module.exports = {
     name: 'confess',
-    aliases: ['confession'],
-    description: 'Generate a random confession',
+    alias: ['confession'],
+    description: 'Get a random confession',
 
     async execute({ reply }) {
         const confession =
             confessions[Math.floor(Math.random() * confessions.length)];
 
-        return await reply(
-`╭━━〔 ✦ SCANTY MD BOT ✦ 〕━━╮
-
-        🤫 *CONFESSION ROOM*
-
-━━━━━━━━━━━━━━━━━━━━
-
-  💬 *Today's confession:*
-
-  "${confession}"
-
-━━━━━━━━━━━━━━━━━━━━
-
-  👀 Can you relate?
-
-  💎 SCANTY MD BOT
-╰━━━━━━━━━━━━━━━━━━━━╯`
+        return reply(
+            `╭━━━〔 🥀 SCANTY CONFESSION 〕━━━╮\n` +
+            `│\n` +
+            `│  ${confession}\n` +
+            `│\n` +
+            `╰━━━━━━━━━━━━━━━━━━━━━━╯`
         );
     }
 };
