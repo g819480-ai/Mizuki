@@ -1,4 +1,3 @@
-
 'use strict';
 
 const statuses = new Map();
@@ -11,12 +10,32 @@ function saveStatus(message) {
 
     if (!key?.id || !message.message) return;
 
-    const cacheKey = key.id;
-
-    statuses.set(cacheKey, {
+    const data = {
         message,
-        savedAt: Date.now()
-    });
+        savedAt: Date.now(),
+        id: key.id,
+        participant: key.participant,
+        participantPn: key.participantPn,
+        remoteJid: key.remoteJid
+    };
+
+    // Save using the Status message ID
+    statuses.set(key.id, data);
+
+    // Also save using participant + message ID
+    if (key.participant) {
+        statuses.set(
+            `${key.participant}:${key.id}`,
+            data
+        );
+    }
+
+    if (key.participantPn) {
+        statuses.set(
+            `${key.participantPn}:${key.id}`,
+            data
+        );
+    }
 
     while (statuses.size > MAX_STATUSES) {
         const oldestKey = statuses.keys().next().value;
@@ -24,19 +43,31 @@ function saveStatus(message) {
     }
 }
 
-function getStatus(id) {
+function getStatus(id, participant = null) {
     if (!id) return null;
 
-    const item = statuses.get(id);
+    const keys = [];
 
-    if (!item) return null;
-
-    if (Date.now() - item.savedAt > STATUS_TTL) {
-        statuses.delete(id);
-        return null;
+    if (participant) {
+        keys.push(`${participant}:${id}`);
     }
 
-    return item.message;
+    keys.push(id);
+
+    for (const key of keys) {
+        const item = statuses.get(key);
+
+        if (!item) continue;
+
+        if (Date.now() - item.savedAt > STATUS_TTL) {
+            statuses.delete(key);
+            continue;
+        }
+
+        return item.message;
+    }
+
+    return null;
 }
 
 module.exports = {
