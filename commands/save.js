@@ -56,61 +56,72 @@ module.exports = {
 
             /*
              * STATUS SAVE
-             * When .save is sent as a direct reply to a WhatsApp Status,
-             * WhatsApp provides the original Status message ID in stanzaId.
              */
             const stanzaId = contextInfo?.stanzaId;
+            const participant =
+                contextInfo?.participant ||
+                contextInfo?.remoteJid;
 
             if (stanzaId) {
-                const statusMessage = getStatus(stanzaId);
+                const statusMessage = getStatus(
+                    stanzaId,
+                    participant
+                );
 
                 if (statusMessage) {
-                    const status = unwrapMessage(statusMessage.message);
+                    const status = unwrapMessage(
+                        statusMessage.message
+                    );
+
                     const mediaType = getMediaType(status);
 
                     if (!mediaType) {
-                        return reply('❌ The replied Status does not contain supported media.');
+                        return reply(
+                            '❌ The replied Status does not contain supported media.'
+                        );
                     }
 
-                    const buffer = await conn.downloadMediaMessage(statusMessage);
+                    const buffer =
+                        await conn.downloadMediaMessage(
+                            statusMessage
+                        );
 
                     let content = {};
-                    let caption = '📥 Saved media from WhatsApp Status';
 
                     if (mediaType === 'image') {
                         content = {
                             image: buffer,
-                            caption
+                            caption:
+                                status.imageMessage?.caption ||
+                                '📥 Saved media from WhatsApp Status'
                         };
-
-                        if (status.imageMessage?.caption) {
-                            content.caption = status.imageMessage.caption;
-                        }
                     }
 
                     else if (mediaType === 'video') {
                         content = {
                             video: buffer,
-                            caption
+                            caption:
+                                status.videoMessage?.caption ||
+                                '📥 Saved media from WhatsApp Status'
                         };
-
-                        if (status.videoMessage?.caption) {
-                            content.caption = status.videoMessage.caption;
-                        }
                     }
 
                     else if (mediaType === 'audio') {
                         content = {
                             audio: buffer,
-                            mimetype: status.audioMessage?.mimetype,
-                            ptt: status.audioMessage?.ptt || false
+                            mimetype:
+                                status.audioMessage?.mimetype,
+                            ptt:
+                                status.audioMessage?.ptt ||
+                                false
                         };
                     }
 
                     else if (mediaType === 'document') {
                         content = {
                             document: buffer,
-                            mimetype: status.documentMessage?.mimetype,
+                            mimetype:
+                                status.documentMessage?.mimetype,
                             fileName:
                                 status.documentMessage?.fileName ||
                                 'saved-file'
@@ -123,21 +134,26 @@ module.exports = {
                         };
                     }
 
-                    await conn.sendMessage(ownerJid, content);
+                    await conn.sendMessage(
+                        ownerJid,
+                        content
+                    );
 
-                    return reply('✅ Status media sent to the bot owner privately.');
+                    return reply(
+                        '✅ Status media sent to the bot owner privately.'
+                    );
                 }
 
                 console.log(
-                    `[SAVE] Status ${stanzaId} was not found in cache.`
+                    `[SAVE] Status not found: id=${stanzaId} participant=${participant || 'none'}`
                 );
             }
 
             /*
              * NORMAL QUOTED MEDIA SAVE
-             * Keep the existing .save functionality.
              */
-            const quoted = contextInfo?.quotedMessage;
+            const quoted =
+                contextInfo?.quotedMessage;
 
             if (!quoted) {
                 return reply(
@@ -147,46 +163,60 @@ module.exports = {
 
             const originalMessage = {
                 key: {
-                    remoteJid: message.key.remoteJid,
-                    id: contextInfo.stanzaId,
-                    participant: contextInfo.participant
+                    remoteJid:
+                        message.key.remoteJid,
+                    id:
+                        contextInfo.stanzaId,
+                    participant:
+                        contextInfo.participant
                 },
                 message: quoted
             };
 
-            const buffer = await conn.downloadMediaMessage(originalMessage);
+            const buffer =
+                await conn.downloadMediaMessage(
+                    originalMessage
+                );
 
-            const mediaType = getMediaType(quoted);
+            const mediaType =
+                getMediaType(quoted);
 
             let content = {};
-            let caption = '📥 Saved media from SCANTY MD BOT';
 
             if (mediaType === 'image') {
                 content = {
                     image: buffer,
-                    caption: quoted.imageMessage?.caption || caption
+                    caption:
+                        quoted.imageMessage?.caption ||
+                        '📥 Saved media from SCANTY MD BOT'
                 };
             }
 
             else if (mediaType === 'video') {
                 content = {
                     video: buffer,
-                    caption: quoted.videoMessage?.caption || caption
+                    caption:
+                        quoted.videoMessage?.caption ||
+                        '📥 Saved media from SCANTY MD BOT'
                 };
             }
 
             else if (mediaType === 'audio') {
                 content = {
                     audio: buffer,
-                    mimetype: quoted.audioMessage?.mimetype,
-                    ptt: quoted.audioMessage?.ptt || false
+                    mimetype:
+                        quoted.audioMessage?.mimetype,
+                    ptt:
+                        quoted.audioMessage?.ptt ||
+                        false
                 };
             }
 
             else if (mediaType === 'document') {
                 content = {
                     document: buffer,
-                    mimetype: quoted.documentMessage?.mimetype,
+                    mimetype:
+                        quoted.documentMessage?.mimetype,
                     fileName:
                         quoted.documentMessage?.fileName ||
                         'saved-file'
@@ -200,12 +230,19 @@ module.exports = {
             }
 
             else {
-                return reply('❌ This media type is not supported.');
+                return reply(
+                    '❌ This media type is not supported.'
+                );
             }
 
-            await conn.sendMessage(ownerJid, content);
+            await conn.sendMessage(
+                ownerJid,
+                content
+            );
 
-            return reply('✅ Media sent to the bot owner privately.');
+            return reply(
+                '✅ Media sent to the bot owner privately.'
+            );
 
         } catch (error) {
             console.error(
