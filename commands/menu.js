@@ -1,3 +1,4 @@
+
 'use strict';
 
 module.exports = {
@@ -5,26 +6,48 @@ module.exports = {
     aliases: ['help', 'commands'],
     description: 'Show available bot commands',
 
-    async execute({ reply, commands, prefix }) {
-        const unique = new Map();
+    async execute({ reply, prefix }) {
+        const menu =
+`╭━━〔 ✦ SCANTY MD BOT ✦ 〕━━╮
 
-        for (const command of commands.values()) {
-            unique.set(command.name, command);
-        }
+        🤖 *WELCOME TO SCANTY*
 
-        const list = [...unique.values()]
-            .map(
-                command =>
-                    `│  ${prefix}${command.name} — ${command.description}`
-            )
-            .join('\n');
+   Your smart WhatsApp assistant
 
-        await reply(
-            '╭━━━〔 📜 SCANTY MD BOT 〕━━━╮\n' +
-            '│\n' +
-            list +
-            '\n│\n' +
-            '╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯'
-        );
+━━━━━━━━━━━━━━━━━━━━
+
+┌─「 ⚡ BOT STATUS 」
+│
+├─ ✧ ${prefix}alive
+│   └ Check if the bot is online
+│
+├─ ✧ ${prefix}ping
+│   └ Check bot response speed
+│
+└─ ✧ ${prefix}status
+    └ View connection information
+
+┌─「 🎨 MEDIA TOOLS 」
+│
+├─ ✧ ${prefix}save
+│   └ Save quoted media to your DM
+│
+└─ ✧ ${prefix}vv
+    └ Save view-once media to your DM
+
+┌─「 📚 GENERAL 」
+│
+└─ ✧ ${prefix}menu
+    └ Display all available commands
+
+━━━━━━━━━━━━━━━━━━━━
+
+  💎 *POWERED BY SCANTY MD BOT*
+
+       _Simple • Smart • Reliable_
+
+╰━━━━━━━━━━━━━━━━━━━━╯`;
+
+        await reply(menu);
     }
 };
