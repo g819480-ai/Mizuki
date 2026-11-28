@@ -47,6 +47,14 @@ module.exports = {
         try {
             const contextInfo =
                 message.message?.extendedTextMessage?.contextInfo;
+            console.log(
+    '[SAVE DEBUG]',
+    JSON.stringify({
+        key: message.key,
+        message: message.message,
+        contextInfo
+    }, null, 2)
+);
 
             const ownerJid = conn.user?.jid;
 
