@@ -1,3 +1,4 @@
+
 'use strict';
 
 const fs = require('fs');
@@ -19,6 +20,7 @@ function register(command) {
         if (COMMANDS.has(name)) {
             throw new Error('Duplicate command name or alias: ' + name);
         }
+
         COMMANDS.set(name, command);
     }
 }
@@ -43,7 +45,10 @@ function loadCommands() {
 
 function extractText(message) {
     const content = message?.message;
-    if (!content || typeof content !== 'object') return '';
+
+    if (!content || typeof content !== 'object') {
+        return '';
+    }
 
     return content.conversation
         || content.extendedTextMessage?.text
@@ -59,9 +64,14 @@ function findPrefix(body, configuredPattern) {
     try {
         const expression = new RegExp(configuredPattern || '^[.!;]');
         const match = String(body).trim().match(expression);
+
         return match ? match[0] : null;
     } catch (error) {
-        console.error('[SCANTY COMMANDS] Invalid HANDLERS pattern:', error.message);
+        console.error(
+            '[SCANTY COMMANDS] Invalid HANDLERS pattern:',
+            error.message
+        );
+
         return null;
     }
 }
@@ -74,12 +84,19 @@ function normalizeNumber(jid) {
 }
 
 function getSenderJid(message) {
-    if (message.key?.fromMe) return message.key.remoteJid;
-    return message.key?.participant || message.key?.remoteJid || '';
+    if (message.key?.fromMe) {
+        return message.key.remoteJid;
+    }
+
+    return message.key?.participant
+        || message.key?.remoteJid
+        || '';
 }
 
 function isSudo(senderJid, config) {
-    if (!config.SUDO) return false;
+    if (!config.SUDO) {
+        return false;
+    }
 
     const allowed = String(config.SUDO)
         .split(',')
@@ -93,6 +110,7 @@ function makeContext(conn, message, config, parsed) {
     const chatId = message.key.remoteJid;
     const senderJid = getSenderJid(message);
     const isGroup = chatId.endsWith('@g.us');
+
     const isOwner = Boolean(message.key.fromMe)
         || isSudo(senderJid, config)
         || (
@@ -113,6 +131,7 @@ function makeContext(conn, message, config, parsed) {
         text: parsed.args.join(' '),
         prefix: parsed.prefix,
         commands: COMMANDS,
+
         reply: text => conn.sendMessage(
             chatId,
             { text: String(text) },
@@ -122,12 +141,25 @@ function makeContext(conn, message, config, parsed) {
 }
 
 function isAllowed(command, context) {
-    const mode = String(context.config.WORKTYPE || 'public').toLowerCase();
+    const mode = String(
+        context.config.WORKTYPE || 'public'
+    ).toLowerCase();
 
-    if (command.ownerOnly && !context.isOwner) return false;
-    if (mode === 'private' && !context.isOwner) return false;
-    if (command.groupOnly && !context.isGroup) return false;
-    if (command.privateOnly && context.isGroup) return false;
+    if (command.ownerOnly && !context.isOwner) {
+        return false;
+    }
+
+    if (mode === 'private' && !context.isOwner) {
+        return false;
+    }
+
+    if (command.groupOnly && !context.isGroup) {
+        return false;
+    }
+
+    if (command.privateOnly && context.isGroup) {
+        return false;
+    }
 
     return true;
 }
@@ -135,17 +167,31 @@ function isAllowed(command, context) {
 loadCommands();
 
 async function handleMessage(conn, message, config) {
-    if (!message?.key?.remoteJid || !message.message) return false;
-    if (message.key.remoteJid === 'status@broadcast') return false;
+    if (!message?.key?.remoteJid || !message.message) {
+        return false;
+    }
+
+    if (message.key.remoteJid === 'status@broadcast') {
+        return false;
+    }
 
     const body = extractText(message);
-    if (!body.trim()) return false;
+
+    if (!body.trim()) {
+        return false;
+    }
 
     const prefix = findPrefix(body, config.HANDLERS);
-    if (!prefix) return false;
+
+    if (!prefix) {
+        return false;
+    }
 
     const input = body.trim().slice(prefix.length).trim();
-    if (!input) return true;
+
+    if (!input) {
+        return false;
+    }
 
     const parts = input.split(/\s+/);
     const name = parts.shift().toLowerCase();
@@ -157,21 +203,33 @@ async function handleMessage(conn, message, config) {
         prefix
     });
 
-    // Prefix commands are handled only by this engine, never by the old
-    // Mizuki command dispatchers.
+    // Allow original Mizuki commands to handle unregistered commands.
     if (!command) {
-        await context.reply(
-            '❌ Unknown command: ' + prefix + name
-            + '\nUse ' + prefix + 'menu to see available commands.'
+        console.log(
+            '[SCANTY COMMANDS] Passing to Mizuki:',
+            prefix + name
         );
-        return true;
+
+        return false;
     }
 
     if (!isAllowed(command, context)) {
-        if (String(config.WORKTYPE || 'public').toLowerCase() !== 'private') {
-            await context.reply('⚠️ You do not have permission to use this command.');
+        if (
+            String(config.WORKTYPE || 'public').toLowerCase()
+            !== 'private'
+        ) {
+            await context.reply(
+                '⚠️ You do not have permission to use this command.'
+            );
         }
-        console.log('[SCANTY COMMANDS] Permission denied:', name, 'from', context.senderJid);
+
+        console.log(
+            '[SCANTY COMMANDS] Permission denied:',
+            name,
+            'from',
+            context.senderJid
+        );
+
         return true;
     }
 
@@ -184,13 +242,25 @@ async function handleMessage(conn, message, config) {
             'in',
             context.chatId
         );
+
         await command.execute(context);
+
     } catch (error) {
-        console.error('[SCANTY COMMANDS] Command failed:', name, error?.stack || error);
+        console.error(
+            '[SCANTY COMMANDS] Command failed:',
+            name,
+            error?.stack || error
+        );
+
         try {
-            await context.reply('❌ The command failed. Please try again later.');
+            await context.reply(
+                '❌ The command failed. Please try again later.'
+            );
         } catch (replyError) {
-            console.error('[SCANTY COMMANDS] Reply failed:', replyError?.message || replyError);
+            console.error(
+                '[SCANTY COMMANDS] Reply failed:',
+                replyError?.message || replyError
+            );
         }
     }
 
