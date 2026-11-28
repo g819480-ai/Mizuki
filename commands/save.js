@@ -1,23 +1,52 @@
-
 'use strict';
 
-const {
-    downloadMediaMessage
-} = require('@whiskeysockets/baileys');
+const { getStatus } = require('../plugins/status-cache');
+
+function unwrapMessage(message) {
+    if (!message) return null;
+
+    if (message.ephemeralMessage?.message) {
+        return unwrapMessage(message.ephemeralMessage.message);
+    }
+
+    if (message.viewOnceMessage?.message) {
+        return unwrapMessage(message.viewOnceMessage.message);
+    }
+
+    if (message.viewOnceMessageV2?.message) {
+        return unwrapMessage(message.viewOnceMessageV2.message);
+    }
+
+    if (message.documentWithCaptionMessage?.message) {
+        return unwrapMessage(message.documentWithCaptionMessage.message);
+    }
+
+    return message;
+}
+
+function getMediaType(message) {
+    const msg = unwrapMessage(message);
+
+    if (!msg) return null;
+
+    if (msg.imageMessage) return 'image';
+    if (msg.videoMessage) return 'video';
+    if (msg.audioMessage) return 'audio';
+    if (msg.documentMessage) return 'document';
+    if (msg.stickerMessage) return 'sticker';
+
+    return null;
+}
 
 module.exports = {
     name: 'save',
     alias: ['savequoted'],
-    description: "Save quoted media to the owner's DM",
+    description: "Save quoted or Status media to the owner's DM",
 
     async execute({ conn, message, reply }) {
         try {
-            const quoted =
-                message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-
-            if (!quoted) {
-                return reply('❌ Reply to a media message with .save');
-            }
+            const contextInfo =
+                message.message?.extendedTextMessage?.contextInfo;
 
             const ownerJid = conn.user?.jid;
 
@@ -25,63 +54,168 @@ module.exports = {
                 return reply('❌ Could not identify the bot owner.');
             }
 
+            /*
+             * STATUS SAVE
+             * When .save is sent as a direct reply to a WhatsApp Status,
+             * WhatsApp provides the original Status message ID in stanzaId.
+             */
+            const stanzaId = contextInfo?.stanzaId;
+
+            if (stanzaId) {
+                const statusMessage = getStatus(stanzaId);
+
+                if (statusMessage) {
+                    const status = unwrapMessage(statusMessage.message);
+                    const mediaType = getMediaType(status);
+
+                    if (!mediaType) {
+                        return reply('❌ The replied Status does not contain supported media.');
+                    }
+
+                    const buffer = await conn.downloadMediaMessage(statusMessage);
+
+                    let content = {};
+                    let caption = '📥 Saved media from WhatsApp Status';
+
+                    if (mediaType === 'image') {
+                        content = {
+                            image: buffer,
+                            caption
+                        };
+
+                        if (status.imageMessage?.caption) {
+                            content.caption = status.imageMessage.caption;
+                        }
+                    }
+
+                    else if (mediaType === 'video') {
+                        content = {
+                            video: buffer,
+                            caption
+                        };
+
+                        if (status.videoMessage?.caption) {
+                            content.caption = status.videoMessage.caption;
+                        }
+                    }
+
+                    else if (mediaType === 'audio') {
+                        content = {
+                            audio: buffer,
+                            mimetype: status.audioMessage?.mimetype,
+                            ptt: status.audioMessage?.ptt || false
+                        };
+                    }
+
+                    else if (mediaType === 'document') {
+                        content = {
+                            document: buffer,
+                            mimetype: status.documentMessage?.mimetype,
+                            fileName:
+                                status.documentMessage?.fileName ||
+                                'saved-file'
+                        };
+                    }
+
+                    else if (mediaType === 'sticker') {
+                        content = {
+                            sticker: buffer
+                        };
+                    }
+
+                    await conn.sendMessage(ownerJid, content);
+
+                    return reply('✅ Status media sent to the bot owner privately.');
+                }
+
+                console.log(
+                    `[SAVE] Status ${stanzaId} was not found in cache.`
+                );
+            }
+
+            /*
+             * NORMAL QUOTED MEDIA SAVE
+             * Keep the existing .save functionality.
+             */
+            const quoted = contextInfo?.quotedMessage;
+
+            if (!quoted) {
+                return reply(
+                    '❌ Reply directly to a Status picture/video or reply to a media message with .save'
+                );
+            }
+
             const originalMessage = {
                 key: {
-                    remoteJid:
-                        message.key.remoteJid,
-                    id:
-                        message.message.extendedTextMessage.contextInfo.stanzaId,
-                    participant:
-                        message.message.extendedTextMessage.contextInfo.participant
+                    remoteJid: message.key.remoteJid,
+                    id: contextInfo.stanzaId,
+                    participant: contextInfo.participant
                 },
                 message: quoted
             };
 
-            const buffer = await downloadMediaMessage(
-                originalMessage,
-                'buffer',
-                {}
-            );
+            const buffer = await conn.downloadMediaMessage(originalMessage);
+
+            const mediaType = getMediaType(quoted);
 
             let content = {};
             let caption = '📥 Saved media from SCANTY MD BOT';
 
-            if (quoted.imageMessage) {
-                content = { image: buffer };
-                caption = quoted.imageMessage.caption || caption;
-            } else if (quoted.videoMessage) {
-                content = { video: buffer };
-                caption = quoted.videoMessage.caption || caption;
-            } else if (quoted.audioMessage) {
+            if (mediaType === 'image') {
+                content = {
+                    image: buffer,
+                    caption: quoted.imageMessage?.caption || caption
+                };
+            }
+
+            else if (mediaType === 'video') {
+                content = {
+                    video: buffer,
+                    caption: quoted.videoMessage?.caption || caption
+                };
+            }
+
+            else if (mediaType === 'audio') {
                 content = {
                     audio: buffer,
-                    mimetype: quoted.audioMessage.mimetype,
-                    ptt: quoted.audioMessage.ptt || false
+                    mimetype: quoted.audioMessage?.mimetype,
+                    ptt: quoted.audioMessage?.ptt || false
                 };
-            } else if (quoted.documentMessage) {
+            }
+
+            else if (mediaType === 'document') {
                 content = {
                     document: buffer,
-                    mimetype: quoted.documentMessage.mimetype,
-                    fileName: quoted.documentMessage.fileName || 'saved-file'
+                    mimetype: quoted.documentMessage?.mimetype,
+                    fileName:
+                        quoted.documentMessage?.fileName ||
+                        'saved-file'
                 };
-            } else if (quoted.stickerMessage) {
+            }
+
+            else if (mediaType === 'sticker') {
                 content = {
                     sticker: buffer
                 };
-            } else {
-                return reply('❌ This media type is not supported.');
             }
 
-            if (content.image || content.video) {
-                content.caption = caption;
+            else {
+                return reply('❌ This media type is not supported.');
             }
 
             await conn.sendMessage(ownerJid, content);
 
             return reply('✅ Media sent to the bot owner privately.');
+
         } catch (error) {
-            console.error('[SAVE COMMAND ERROR]', error);
-            return reply('❌ Could not save this media. Try again.');
+            console.error(
+                '[SAVE COMMAND ERROR]',
+                error?.message || error
+            );
+
+            return reply(
+                '❌ Could not save this media. Make sure you replied directly to the Status and try again.'
+            );
         }
     }
 };
