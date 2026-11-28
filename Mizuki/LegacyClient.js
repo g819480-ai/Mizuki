@@ -688,6 +688,36 @@ async connect() {
                     }
                 }
             );
+
+
+
+           
+// ================= SCANTY MD BOT ANTI-DELETE EVENT =================
+socket.ev.on('messages.update', updates => {
+    if (!Array.isArray(updates)) return;
+
+    for (const item of updates) {
+        const update = item?.update;
+
+        // WhatsApp message revoked/deleted
+        if (
+            update?.messageStubType === 1 ||
+            update?.messageStubType === 'REVOKE'
+        ) {
+            this.emit('message-revoke', {
+                key: item.key,
+                update
+            });
+
+            console.log(
+                '[SCANTY ANTI-DELETE] Deletion event received:',
+                item.key?.id || 'Unknown message'
+            );
+        }
+    }
+});
+// ================= END ANTI-DELETE EVENT =================
+
             /*
              * ==================================================
              * INCOMING MESSAGES
