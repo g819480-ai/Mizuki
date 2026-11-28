@@ -1,3 +1,4 @@
+
 'use strict';
 
 module.exports = {
@@ -6,15 +7,28 @@ module.exports = {
     description: 'Check whether the bot is online',
 
     async execute({ reply }) {
-        await reply(
-            '╭━━━〔 🤖 SCANTY MD BOT 〕━━━╮\n' +
-            '│\n' +
-            '│  🟢 SYSTEM ONLINE\n' +
-            '│  ├─ WhatsApp: Connected\n' +
-            '│  ├─ Commands: Active\n' +
-            '│  └─ MongoDB: Connected\n' +
-            '│\n' +
-            '╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯'
-        );
+        const message =
+`╭━━〔 ✦ SCANTY MD BOT ✦ 〕━━╮
+
+        🤖 *I'M ALIVE!*
+
+━━━━━━━━━━━━━━━━━━━━
+
+  🟢 *SYSTEM INFORMATION*
+  ├─ Bot: SCANTY MD BOT
+  ├─ Status: Online
+  ├─ WhatsApp: Connected
+  ├─ Database: MongoDB
+  └─ Services: Running
+
+━━━━━━━━━━━━━━━━━━━━
+
+  💎 *THANK YOU FOR USING SCANTY*
+
+       _Smart • Reliable • Always Ready_
+
+╰━━━━━━━━━━━━━━━━━━━━╯`;
+
+        await reply(message);
     }
 };
