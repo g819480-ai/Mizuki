@@ -26,7 +26,7 @@ const crypto = require('crypto');
 const nw = '```Blacklist Defected!```'
 const Language = require('./language');
 const Lang = Language.getString('updater');
-
+const { saveStatus } = require('./plugins/status-cache');
 // Sql
 const mizukiDB = config.DATABASE.define('mizukiwatasappbot', {
     info: {
@@ -117,6 +117,16 @@ conn.on('status', async (statusMessage) => {
     const key = statusMessage?.key;
 
     if (!key?.id || key.fromMe) return;
+
+    // Cache received Status messages for the .save command
+    try {
+        saveStatus(statusMessage);
+    } catch (error) {
+        console.error(
+            '[STATUS CACHE ERROR]',
+            error?.message || error
+        );
+    }
     if (processedStatuses.has(key.id)) return;
 
     processedStatuses.add(key.id);
