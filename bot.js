@@ -386,210 +386,48 @@ try {
         
             
 
-            
-
-            
-        
-       
-
-            // ==================== Blocked Chats ====================
-        if (config.BLOCKCHAT !== false) {     
-            var abc = config.BLOCKCHAT.split(',');                            
-            if(msg.key.remoteJid.includes('-') ? abc.includes(msg.key.remoteJid.split('@')[0]) : abc.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ;
-        }
-        if (config.SUPPORT == '94715343050-1630041500') {
-            var sup = config.SUPPORT.split(',');                            
-            if(msg.key.remoteJid.includes('-') ? sup.includes(msg.key.remoteJid.split('@')[0]) : sup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ;
-        }
-        if (config.SEWSUPPORT == '94785435462-1627812354') {
-            var tsup = config.SEWSUPPORT.split(',');
-            if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ; 
-        }
-        if (config.SEWSUPPORT2 == '94785435462-1628835469') {
-            var tsup = config.SEWSUPPORT2.split(',');
-            if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ; 
-        }
-        if (config.SEWSUPPORT3 == '94785435462-1628835633') {
-            var tsup = config.SEWSUPPORT3.split(',');
-            if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ;    
-        }
-        if (config.QASUPPORT1 == '94757405652-1631633729') {
-            var nsup = config.QASUPPORT1.split(',');
-            if(msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : sup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return ;
-        }
-        if (config.AMDANIWASA == '393475528094-1415817281') {
-            var nsup = config.AMDANIWASA.split(',');
-            if (msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
-        }
-        if (config.QASUPPORT2 == '94757405652-1631905677') {
-            var nsup = config.QASUPPORT2.split(',');
-            if (msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
-        }
-     
-
-    
-                 // ==================== Message Catcher ====================
-                    if (sendMsg) {
-                        if (config.SEND_READ && command.on === undefined) {
-                            await conn.chatRead(msg.key.remoteJid);
-                        }
-
-                        var match = text_msg.match(command.pattern);
-
-                        if (command.on !== undefined && (command.on === 'image' || command.on === 'photo')
-                        && msg.message.imageMessage !== null) {
-                            whats = new Image(conn, msg);
-                        }
-                        else if (command.on !== undefined && (command.on === 'video')
-                        && msg.message.videoMessage !== null) {
-                            whats = new Video(conn, msg);
-                        }
-                        else {
-                            whats = new Message(conn, msg);
-                        }
-
-                        if (msg.key.fromMe && command.deleteCommand) { 
-                            var wrs = conn.user.phone.wa_version.split('.')[2]
-                            if (wrs < 11) {
-                                await whats.delete() 
-                            }
-                        } 
-
-                        // ==================== End Message Catcher ====================
-
-                        
-        
-                    
-// ==================== SCANTY MD BOT ERROR HANDLER ====================
-try {
-    await command.function(whats, match);
-
-} catch (error) {
-
-    if (config.NOLOG == 'true') return;
-
-    const rawError =
-        error?.message ||
-        String(error) ||
-        'Unknown error';
-
-    const errorMessage = rawError
-        .replace(/[\r\n]+/g, ' ')
-        .slice(0, 500);
-
-    console.error(
-        `[SCANTY MD BOT] Command error: ${errorMessage}`
-    );
-
-    // Never expose sensitive authentication/session information
-    // through WhatsApp error messages.
-    const sensitivePatterns = [
-        /mongodb/i,
-        /mongo_uri/i,
-        /password/i,
-        /token/i,
-        /apikey/i,
-        /api[_-]?key/i,
-        /authorization/i,
-        /session/i,
-        /signal/i,
-        /private[_-]?key/i,
-        /secret/i,
-        /cookie/i,
-        /credential/i
-    ];
-
-    const containsSensitiveData =
-        sensitivePatterns.some(pattern => pattern.test(errorMessage));
-
-    let reason = 'The command could not be completed.';
-    let solution = 'Please try the command again. If the problem continues, restart SCANTY MD BOT and try again.';
-
-    if (/404/i.test(errorMessage)) {
-        reason = 'The requested online resource could not be found.';
-        solution = 'Check the URL or try the command again later.';
-    }
-    else if (/400|bad request/i.test(errorMessage)) {
-        reason = 'WhatsApp or an external service rejected the request.';
-        solution = 'Check the command format and try again.';
-    }
-    else if (/url|invalid url/i.test(errorMessage)) {
-        reason = 'The command received an invalid URL.';
-        solution = 'Use a complete and valid URL.';
-    }
-    else if (/ssl|certificate|tls/i.test(errorMessage)) {
-        reason = 'A secure connection to an external service failed.';
-        solution = 'Try again later. If it continues, the external service may be unavailable.';
-    }
-    else if (/unlink|enoent|no such file/i.test(errorMessage)) {
-        reason = 'A required file or directory could not be found.';
-        solution = 'The plugin or command may need to be checked by the developer.';
-    }
-    else if (/split|undefined|null/i.test(errorMessage)) {
-        reason = 'The command received missing or unexpected data.';
-        solution = 'Check the command format and try again.';
-    }
-    else if (/decode|decrypt|bad mac|no session/i.test(errorMessage)) {
-        reason = 'WhatsApp message/session data could not be processed.';
-        solution = 'Do not delete your MongoDB session. Restart SCANTY MD BOT and try again.';
-    }
-    else if (/timeout|timed out|ETIMEDOUT/i.test(errorMessage)) {
-        reason = 'The requested service took too long to respond.';
-        solution = 'Wait a moment and try the command again.';
-    }
-    else if (/network|ECONNRESET|ECONNREFUSED|socket/i.test(errorMessage)) {
-        reason = 'A network connection failed while processing the command.';
-        solution = 'Check the connection and try again.';
-    }
-    else if (/permission|forbidden|unauthorized/i.test(errorMessage)) {
-        reason = 'The bot does not have permission to perform this action.';
-        solution = 'Check the bot permissions or account access required by the command.';
-    }
-
-    let report;
-
-    if (containsSensitiveData) {
-        report =
-            `⚠️ *SCANTY MD BOT ERROR*\n\n` +
-            `❌ *An error occurred while processing your command.*\n\n` +
-            `🔒 The detailed technical error was hidden because it may contain sensitive information.\n\n` +
-            `💡 *Reason:* ${reason}\n` +
-            `🛠️ *Solution:* ${solution}\n\n` +
-            `🤖 *SCANTY MD BOT*`;
-    }
-    else {
-        report =
-            `⚠️ *SCANTY MD BOT ERROR*\n\n` +
-            `❌ *An error occurred while processing your command.*\n\n` +
-            `💡 *Reason:* ${reason}\n` +
-            `🛠️ *Solution:* ${solution}\n\n` +
-            `🧾 *Error:* \`${errorMessage}\`\n\n` +
-            `🤖 *SCANTY MD BOT*`;
-    }
-
-    try {
-        const ownerJid = conn.user?.jid;
-
-        if (ownerJid) {
-            await conn.sendMessage(
-                ownerJid,
-                report,
-                MessageType.text,
-                {
-                    detectLinks: false
-                }
-            );
-        }
-    }
-    catch (reportError) {
-        console.error(
-            '[SCANTY MD BOT] Failed to send error report:',
-            reportError?.message || reportError
-        );
-    }
+    // ==================== Blocked Chats ====================
+if (config.BLOCKCHAT !== false) {     
+    var abc = config.BLOCKCHAT.split(',');                            
+    if(msg.key.remoteJid.includes('-') ? abc.includes(msg.key.remoteJid.split('@')[0]) : abc.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
 }
 
-// ==================== END SCANTY MD BOT ERROR HANDLER ====================
+if (config.SUPPORT == '94715343050-1630041500') {
+    var sup = config.SUPPORT.split(',');                            
+    if(msg.key.remoteJid.includes('-') ? sup.includes(msg.key.remoteJid.split('@')[0]) : sup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.SEWSUPPORT == '94785435462-1627812354') {
+    var tsup = config.SEWSUPPORT.split(',');
+    if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.SEWSUPPORT2 == '94785435462-1628835469') {
+    var tsup = config.SEWSUPPORT2.split(',');
+    if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.SEWSUPPORT3 == '94785435462-1628835633') {
+    var tsup = config.SEWSUPPORT3.split(',');
+    if(msg.key.remoteJid.includes('-') ? tsup.includes(msg.key.remoteJid.split('@')[0]) : tsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.QASUPPORT1 == '94757405652-1631633729') {
+    var nsup = config.QASUPPORT1.split(',');
+    if(msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.AMDANIWASA == '393475528094-1415817281') {
+    var nsup = config.AMDANIWASA.split(',');
+    if (msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+if (config.QASUPPORT2 == '94757405652-1631905677') {
+    var nsup = config.QASUPPORT2.split(',');
+    if(msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
+}
+
+    });
 
     try {
         await conn.connect();
