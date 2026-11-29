@@ -405,15 +405,8 @@ class LegacyClient extends EventEmitter {
 
                 retryRequestDelayMs: 500,
 
-                /*
-                 * IMPORTANT:
-                 *
-                 * When Baileys asks for a previous message,
-                 * return the original IMessage payload.
-                 *
-                 * This is the same general mechanism used by
-                 * BWM-XMD.
-                 */
+                enableAutoSessionRecreation: true,
+                enableRecentMessageCache: 
                 getMessage:
                     async key => {
                         return getMessageForRetry(key);
