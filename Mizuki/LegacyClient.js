@@ -12,7 +12,7 @@
  * IMPORTANT:
  * - Do NOT use useMultiFileAuthState()
  * - Do NOT delete MongoDB auth data
- * - Do NOT store WhatsApp credentials on Render disk
+ * - Do NOT store WhatsApp credentials on disk
  * ==========================================================
  */
 
@@ -102,12 +102,6 @@ const retryCache = {
  * ==========================================================
  * MESSAGE RETRY STORE
  * ==========================================================
- *
- * Baileys may request an earlier message again during
- * retry/decryption.
- *
- * getMessage() must return the IMessage payload itself.
- * ==========================================================
  */
 
 const messageRetryStore = new Map();
@@ -136,24 +130,113 @@ function storeMessageForRetry(message) {
         message.message
     );
 
-    if (messageRetryStore.size > 5000) {
+    /*
+     * Also store participant aliases.
+     * This helps with WhatsApp LID / PN message retries.
+     */
+    const participant =
+        message?.key?.participant;
+
+    const participantPn =
+        message?.key?.participantPn;
+
+    if (
+        participant &&
+        message?.key?.id
+    ) {
+        messageRetryStore.set(
+            `${participant}:${message.key.id}`,
+            message.message
+        );
+    }
+
+    if (
+        participantPn &&
+        message?.key?.id
+    ) {
+        messageRetryStore.set(
+            `${participantPn}:${message.key.id}`,
+            message.message
+        );
+    }
+
+    while (
+        messageRetryStore.size > 10000
+    ) {
         const oldestKey =
             messageRetryStore.keys().next().value;
 
-        if (oldestKey !== undefined) {
-            messageRetryStore.delete(oldestKey);
+        if (
+            oldestKey !== undefined
+        ) {
+            messageRetryStore.delete(
+                oldestKey
+            );
+        } else {
+            break;
         }
     }
 }
 
 async function getMessageForRetry(key) {
-    const storeKey = makeMessageStoreKey(key);
-
-    if (!storeKey) {
+    if (
+        !key ||
+        !key.id
+    ) {
         return undefined;
     }
 
-    return messageRetryStore.get(storeKey);
+    const possibleKeys = [];
+
+    if (
+        key.remoteJid
+    ) {
+        possibleKeys.push(
+            `${key.remoteJid}:${key.id}`
+        );
+    }
+
+    if (
+        key.participant
+    ) {
+        possibleKeys.push(
+            `${key.participant}:${key.id}`
+        );
+    }
+
+    if (
+        key.participantPn
+    ) {
+        possibleKeys.push(
+            `${key.participantPn}:${key.id}`
+        );
+    }
+
+    for (
+        const storeKey of possibleKeys
+    ) {
+        const message =
+            messageRetryStore.get(
+                storeKey
+            );
+
+        if (
+            message
+        ) {
+            console.log(
+                `[SCANTY RETRY] Message found: ${storeKey}`
+            );
+
+            return message;
+        }
+    }
+
+    console.warn(
+        '[SCANTY RETRY] Message not found:',
+        JSON.stringify(key)
+    );
+
+    return undefined;
 }
 
 /*
@@ -167,7 +250,9 @@ function hasUsableMessagePayload(message) {
         message &&
         message.message &&
         typeof message.message === 'object' &&
-        Object.keys(message.message).length > 0
+        Object.keys(
+            message.message
+        ).length > 0
     );
 }
 
@@ -223,7 +308,11 @@ class LegacyClient extends EventEmitter {
         this.socket = null;
         this.user = null;
 
-        this.version = [2, 3000, 0];
+        this.version = [
+            2,
+            3000,
+            0
+        ];
 
         this.logger = {
             level: 'warn'
@@ -267,7 +356,9 @@ class LegacyClient extends EventEmitter {
 
         this.shouldReconnect = true;
 
-        if (this.connectingPromise) {
+        if (
+            this.connectingPromise
+        ) {
             return this.connectingPromise;
         }
 
@@ -281,653 +372,667 @@ class LegacyClient extends EventEmitter {
             return this.socket;
         }
 
-        this.connectingPromise = (async () => {
-
-            /*
-             * ==================================================
-             * LOAD MONGODB AUTH
-             * ==================================================
-             */
-
-            if (!this.authStorage) {
-                this.authStorage =
-                    await useMongoDBAuthState();
-            }
-
-            this.emit('connecting');
-
-            this.connectionOpen = false;
-            this.lastCloseHandled = false;
-
-            /*
-             * ==================================================
-             * BWM-XMD STYLE:
-             * FETCH CURRENT BAILEYS / WHATSAPP VERSION
-             * ==================================================
-             */
-
-            let baileysVersion;
-
-            try {
-                const latest =
-                    await fetchLatestBaileysVersion();
-
-                if (
-                    latest &&
-                    Array.isArray(latest.version)
-                ) {
-                    baileysVersion =
-                        latest.version;
-
-                    this.version =
-                        latest.version;
-
-                    console.log(
-                        `[SCANTY] Using latest Baileys version: ${latest.version.join('.')}`
-                    );
-
-                    console.log(
-                        `[SCANTY] WhatsApp version is latest: ${Boolean(latest.isLatest)}`
-                    );
-                }
-            } catch (error) {
-
-                console.warn(
-                    '[SCANTY] Could not fetch latest Baileys version:',
-                    error?.message || error
-                );
+        this.connectingPromise =
+            (async () => {
 
                 /*
-                 * Keep the existing fallback version if the
-                 * version endpoint is temporarily unavailable.
+                 * ==================================================
+                 * LOAD MONGODB AUTH
+                 * ==================================================
                  */
-            }
 
-            /*
-             * ==================================================
-             * AUTH STATE
-             * ==================================================
-             */
+                if (
+                    !this.authStorage
+                ) {
+                    this.authStorage =
+                        await useMongoDBAuthState();
+                }
 
-            const authState = {
-                creds:
-                    this.authStorage.state.creds,
+                this.emit(
+                    'connecting'
+                );
 
-                keys:
-                    makeCacheableSignalKeyStore(
-                        this.authStorage.state.keys,
+                this.connectionOpen =
+                    false;
+
+                this.lastCloseHandled =
+                    false;
+
+                /*
+                 * ==================================================
+                 * FETCH CURRENT BAILEYS VERSION
+                 * ==================================================
+                 */
+
+                let baileysVersion;
+
+                try {
+
+                    const latest =
+                        await fetchLatestBaileysVersion();
+
+                    if (
+                        latest &&
+                        Array.isArray(
+                            latest.version
+                        )
+                    ) {
+
+                        baileysVersion =
+                            latest.version;
+
+                        this.version =
+                            latest.version;
+
+                        console.log(
+                            `[SCANTY] Using latest Baileys version: ${latest.version.join('.')}`
+                        );
+
+                        console.log(
+                            `[SCANTY] WhatsApp version is latest: ${Boolean(latest.isLatest)}`
+                        );
+                    }
+
+                } catch (error) {
+
+                    console.warn(
+                        '[SCANTY] Could not fetch latest Baileys version:',
+                        error?.message ||
+                        error
+                    );
+                }
+
+                /*
+                 * ==================================================
+                 * AUTH STATE
+                 * ==================================================
+                 */
+
+                const authState = {
+                    creds:
+                        this.authStorage.state.creds,
+
+                    keys:
+                        makeCacheableSignalKeyStore(
+                            this.authStorage.state.keys,
+                            pino({
+                                level:
+                                    this.logger.level ||
+                                    'warn'
+                            })
+                        )
+                };
+
+                /*
+                 * ==================================================
+                 * SOCKET OPTIONS
+                 * ==================================================
+                 *
+                 * IMPORTANT:
+                 * getMessage MUST be inside this object.
+                 */
+
+                const socketOptions = {
+
+                    auth:
+                        authState,
+
+                    browser:
+                        Browsers.ubuntu(
+                            'SCANTY MD BOT'
+                        ),
+
+                    printQRInTerminal:
+                        false,
+
+                    markOnlineOnConnect:
+                        false,
+
+                    syncFullHistory:
+                        false,
+
+                    msgRetryCounterCache:
+                        retryCache,
+
+                    maxMsgRetryCount:
+                        5,
+
+                    retryRequestDelayMs:
+                        500,
+
+                    enableAutoSessionRecreation:
+                        true,
+
+                    enableRecentMessageCache:
+                        true,
+
+                    getMessage:
+                        async (key) => {
+                            return getMessageForRetry(
+                                key
+                            );
+                        },
+
+                    logger:
                         pino({
                             level:
                                 this.logger.level ||
                                 'warn'
                         })
-                    )
-            };
-
-            /*
-             * ==================================================
-             * CREATE SOCKET
-             *
-             * This follows the important BWM-XMD pattern:
-             *
-             * makeWASocket({
-             *     version,
-             *     auth,
-             *     getMessage
-             * })
-             * ==================================================
-             */
-
-            const socketOptions = {
-                auth: authState,
+                };
 
                 /*
-                 * Use a stable browser identity.
+                 * ==================================================
+                 * BAILEYS VERSION
+                 * ==================================================
                  */
-                browser:
-                    Browsers.ubuntu(
-                        'SCANTY MD BOT'
-                    ),
 
-                printQRInTerminal: false,
+                if (
+                    Array.isArray(
+                        baileysVersion
+                    ) &&
+                    baileysVersion.length >= 3
+                ) {
 
-                markOnlineOnConnect: false,
-
-                syncFullHistory: false,
+                    socketOptions.version =
+                        baileysVersion;
+                }
 
                 /*
-                 * Retry configuration.
+                 * ==================================================
+                 * CREATE SOCKET
+                 * ==================================================
                  */
-                msgRetryCounterCache:
-                    retryCache,
 
-                maxMsgRetryCount: 5,
+                const socket =
+                    makeWASocket(
+                        socketOptions
+                    );
 
-                retryRequestDelayMs: 500,
+                this.socket =
+                    socket;
 
-                enableAutoSessionRecreation: true,
-                enableRecentMessageCache: 
-                getMessage:
-                    async key => {
-                        return getMessageForRetry(key);
-                    },
+                /*
+                 * ==================================================
+                 * CREDENTIAL UPDATES
+                 * ==================================================
+                 */
 
-                logger:
-                    pino({
-                        level:
-                            this.logger.level ||
-                            'warn'
-                    })
-            };
+                socket.ev.on(
+                    'creds.update',
+                    async () => {
 
-            /*
-             * Only provide version when it was successfully
-             * obtained.
-             */
-            if (
-                Array.isArray(baileysVersion) &&
-                baileysVersion.length >= 3
-            ) {
-                socketOptions.version =
-                    baileysVersion;
-            }
+                        try {
 
-            const socket =
-                makeWASocket(
-                    socketOptions
+                            await this
+                                .authStorage
+                                .saveCreds();
+
+                        } catch (error) {
+
+                            console.error(
+                                'SCANTY MD BOT MongoDB auth save failed:',
+                                error?.message ||
+                                error
+                            );
+                        }
+                    }
                 );
 
-            this.socket = socket;
+                /*
+                 * ==================================================
+                 * CONNECTION UPDATE
+                 * ==================================================
+                 */
 
-            /*
-             * ==================================================
-             * CREDENTIAL UPDATES
-             * ==================================================
-             */
-
-            socket.ev.on(
-                'creds.update',
-                async () => {
-
-                    try {
-
-                        await this
-                            .authStorage
-                            .saveCreds();
-
-                    } catch (error) {
-
-                        console.error(
-                            'SCANTY MD BOT MongoDB auth save failed:',
-                            error?.message ||
-                            error
-                        );
-                    }
-                }
-            );
-
-            /*
-             * ==================================================
-             * CONNECTION UPDATE
-             * ==================================================
-             */
-
-            socket.ev.on(
-                'connection.update',
-                update => {
-
-                    if (
-                        this.socket !== socket
-                    ) {
-                        return;
-                    }
-
-                    const {
-                        connection,
-                        lastDisconnect,
-                        qr
-                    } = update;
-
-                    /*
-                     * ==================================================
-                     * QR
-                     * ==================================================
-                     */
-
-                    if (qr) {
-
-                        console.log(
-                            'SCANTY MD BOT: New WhatsApp QR received'
-                        );
-
-                        this.emit(
-                            'qr',
-                            qr
-                        );
-                    }
-
-                    /*
-                     * ==================================================
-                     * CONNECTING
-                     * ==================================================
-                     */
-
-                    if (
-                        connection ===
-                        'connecting'
-                    ) {
-
-                        this.connectionOpen =
-                            false;
-
-                        this.emit(
-                            'connecting'
-                        );
-                    }
-
-                    /*
-                     * ==================================================
-                     * OPEN
-                     * ==================================================
-                     */
-
-                    if (
-                        connection ===
-                        'open'
-                    ) {
-
-                        this.connectionOpen =
-                            true;
-
-                        this.reconnectAttempts =
-                            0;
-
-                        this.lastCloseHandled =
-                            false;
+                socket.ev.on(
+                    'connection.update',
+                    update => {
 
                         if (
-                            this.reconnectTimer
-                        ) {
-
-                            clearTimeout(
-                                this.reconnectTimer
-                            );
-
-                            this.reconnectTimer =
-                                null;
-                        }
-
-                        const currentUser =
-                            socket.user ||
-                            {};
-
-                        this.user = {
-                            ...currentUser,
-
-                            jid:
-                                currentUser.id ||
-                                currentUser.jid ||
-                                '',
-
-                            phone: {
-                                wa_version:
-                                    '0.0.0'
-                            }
-                        };
-
-                        console.log(
-                            '================================================'
-                        );
-
-                        console.log(
-                            'SCANTY MD BOT connected to WhatsApp'
-                        );
-
-                        console.log(
-                            `WhatsApp JID: ${this.user.jid || 'unknown'}`
-                        );
-
-                        console.log(
-                            `Baileys version: ${this.version.join('.')}`
-                        );
-
-                        console.log(
-                            'MongoDB authentication: active'
-                        );
-
-                        console.log(
-                            '================================================'
-                        );
-
-                        this.emit(
-                            'qr',
-                            null
-                        );
-
-                        this.emit(
-                            'open'
-                        );
-                    }
-
-                    /*
-                     * ==================================================
-                     * CLOSED
-                     * ==================================================
-                     */
-
-                    if (
-                        connection ===
-                        'close'
-                    ) {
-
-                        this.connectionOpen =
-                            false;
-
-                        const error =
-                            lastDisconnect
-                                ?.error;
-
-                        const statusCode =
-                            error
-                                ?.output
-                                ?.statusCode;
-
-                        console.error(
-                            'SCANTY MD BOT WhatsApp connection closed:',
-                            error?.message ||
-                            'Connection closed'
-                        );
-
-                        console.error(
-                            `Disconnect status: ${statusCode || 'unknown'}`
-                        );
-
-                        this.emit(
-                            'qr',
-                            null
-                        );
-
-                        this.emit(
-                            'close',
-                            error
-                        );
-
-                        if (
-                            this.lastCloseHandled
+                            this.socket !==
+                            socket
                         ) {
                             return;
                         }
 
-                        this.lastCloseHandled =
-                            true;
+                        const {
+                            connection,
+                            lastDisconnect,
+                            qr
+                        } = update;
 
                         /*
-                         * Never automatically delete
-                         * MongoDB authentication.
+                         * QR
                          */
 
                         if (
-                            statusCode ===
-                            DisconnectReason.loggedOut
+                            qr
                         ) {
 
-                            console.error(
-                                'SCANTY MD BOT: WhatsApp logged out.'
+                            console.log(
+                                'SCANTY MD BOT: New WhatsApp QR received'
                             );
-
-                            console.error(
-                                'A fresh WhatsApp linking process is required.'
-                            );
-
-                            return;
-                        }
-
-                        this.scheduleReconnect();
-                    }
-                }
-            );
-
-            /*
-             * ==================================================
-             * ANTI-DELETE
-             * ==================================================
-             */
-
-            socket.ev.on(
-                'messages.update',
-                updates => {
-
-                    if (
-                        !Array.isArray(
-                            updates
-                        )
-                    ) {
-                        return;
-                    }
-
-                    for (
-                        const item of updates
-                    ) {
-
-                        const update =
-                            item?.update;
-
-                        if (
-                            update?.messageStubType === 1 ||
-                            update?.messageStubType === 'REVOKE'
-                        ) {
 
                             this.emit(
-                                'message-revoke',
-                                {
-                                    key:
-                                        item.key,
-                                    update
+                                'qr',
+                                qr
+                            );
+                        }
+
+                        /*
+                         * CONNECTING
+                         */
+
+                        if (
+                            connection ===
+                            'connecting'
+                        ) {
+
+                            this.connectionOpen =
+                                false;
+
+                            this.emit(
+                                'connecting'
+                            );
+                        }
+
+                        /*
+                         * OPEN
+                         */
+
+                        if (
+                            connection ===
+                            'open'
+                        ) {
+
+                            this.connectionOpen =
+                                true;
+
+                            this.reconnectAttempts =
+                                0;
+
+                            this.lastCloseHandled =
+                                false;
+
+                            if (
+                                this.reconnectTimer
+                            ) {
+
+                                clearTimeout(
+                                    this.reconnectTimer
+                                );
+
+                                this.reconnectTimer =
+                                    null;
+                            }
+
+                            const currentUser =
+                                socket.user ||
+                                {};
+
+                            this.user = {
+                                ...currentUser,
+
+                                jid:
+                                    currentUser.id ||
+                                    currentUser.jid ||
+                                    '',
+
+                                phone: {
+                                    wa_version:
+                                        '0.0.0'
                                 }
+                            };
+
+                            console.log(
+                                '================================================'
                             );
 
                             console.log(
-                                '[SCANTY ANTI-DELETE] Deletion event received:',
-                                item.key?.id ||
-                                'Unknown message'
-                            );
-                        }
-                    }
-                }
-            );
-
-            /*
-             * ==================================================
-             * INCOMING MESSAGES
-             * ==================================================
-             */
-
-            socket.ev.on(
-                'messages.upsert',
-                event => {
-
-                    if (
-                        !event ||
-                        !Array.isArray(
-                            event.messages
-                        ) ||
-                        event.messages.length === 0
-                    ) {
-                        return;
-                    }
-
-                    const validMessages = [];
-
-                    for (
-                        const message
-                        of event.messages
-                    ) {
-
-                        if (
-                            !message ||
-                            !message.key
-                        ) {
-                            continue;
-                        }
-
-                        const jid =
-                            getRemoteJid(
-                                message
+                                'SCANTY MD BOT connected to WhatsApp'
                             );
 
-                        if (!jid) {
-                            continue;
-                        }
-
-                        /*
-                         * Store every usable message so
-                         * Baileys can retrieve it later.
-                         */
-
-                        if (
-                            hasUsableMessagePayload(
-                                message
-                            )
-                        ) {
-
-                            storeMessageForRetry(
-                                message
+                            console.log(
+                                `WhatsApp JID: ${this.user.jid || 'unknown'}`
                             );
-                        }
 
-                        /*
-                         * Keep latest message for
-                         * chatRead compatibility.
-                         */
+                            console.log(
+                                `Baileys version: ${this.version.join('.')}`
+                            );
 
-                        this.lastMessages.set(
-                            jid,
-                            message
-                        );
+                            console.log(
+                                'MongoDB authentication: active'
+                            );
 
-                        /*
-                         * STATUS
-                         */
-
-                        if (
-                            jid ===
-                            'status@broadcast'
-                        ) {
+                            console.log(
+                                '================================================'
+                            );
 
                             this.emit(
-                                'status',
-                                message
+                                'qr',
+                                null
+                            );
+
+                            this.emit(
+                                'open'
                             );
                         }
 
                         /*
-                         * CHAT CACHE
+                         * CLOSED
                          */
 
                         if (
-                            !this.chats.has(
-                                jid
-                            )
+                            connection ===
+                            'close'
                         ) {
 
-                            this.chats.set(
-                                jid,
-                                {
-                                    jid,
-                                    pin:
-                                        undefined
-                                }
+                            this.connectionOpen =
+                                false;
+
+                            const error =
+                                lastDisconnect
+                                    ?.error;
+
+                            const statusCode =
+                                error
+                                    ?.output
+                                    ?.statusCode;
+
+                            console.error(
+                                'SCANTY MD BOT WhatsApp connection closed:',
+                                error?.message ||
+                                'Connection closed'
                             );
-                        }
 
-                        /*
-                         * Ignore protocol/system messages
-                         * that do not contain normal content.
-                         */
+                            console.error(
+                                `Disconnect status: ${statusCode || 'unknown'}`
+                            );
 
-                        if (
-                            !hasUsableMessagePayload(
-                                message
-                            )
-                        ) {
-                            continue;
-                        }
+                            this.emit(
+                                'qr',
+                                null
+                            );
 
-                        validMessages.push(
-                            message
-                        );
-                    }
+                            this.emit(
+                                'close',
+                                error
+                            );
 
-                    if (
-                        validMessages.length === 0
-                    ) {
-                        return;
-                    }
-
-                    /*
-                     * Convert the modern Baileys
-                     * messages.upsert event into the
-                     * LegacyClient interface used by bot.js.
-                     */
-
-                    for (
-                        const validMessage
-                        of validMessages
-                    ) {
-
-                        const messageType =
-                            Object.keys(
-                                validMessage.message ||
-                                {}
-                            )[0] ||
-                            'unknown';
-
-                        console.log(
-                            '[SCANTY INCOMING]',
-                            'fromMe:',
-                            Boolean(
-                                validMessage.key?.fromMe
-                            ),
-                            'chat:',
-                            validMessage.key?.remoteJid ||
-                            'unknown',
-                            'type:',
-                            messageType
-                        );
-
-                        this.emit(
-                            'chat-update',
-                            {
-                                hasNewMessage:
-                                    true,
-
-                                count:
-                                    1,
-
-                                messages: {
-                                    all:
-                                        () => [
-                                            validMessage
-                                        ]
-                                }
+                            if (
+                                this.lastCloseHandled
+                            ) {
+                                return;
                             }
-                        );
+
+                            this.lastCloseHandled =
+                                true;
+
+                            /*
+                             * NEVER DELETE MONGODB AUTH.
+                             */
+
+                            if (
+                                statusCode ===
+                                DisconnectReason.loggedOut
+                            ) {
+
+                                console.error(
+                                    'SCANTY MD BOT: WhatsApp logged out.'
+                                );
+
+                                console.error(
+                                    'A fresh WhatsApp linking process is required.'
+                                );
+
+                                return;
+                            }
+
+                            this.scheduleReconnect();
+                        }
                     }
-                }
-            );
+                );
 
-            /*
-             * Return socket.
-             */
+                /*
+                 * ==================================================
+                 * ANTI DELETE
+                 * ==================================================
+                 */
 
-            return socket;
+                socket.ev.on(
+                    'messages.update',
+                    updates => {
 
-        })();
+                        if (
+                            !Array.isArray(
+                                updates
+                            )
+                        ) {
+                            return;
+                        }
+
+                        for (
+                            const item
+                            of updates
+                        ) {
+
+                            const update =
+                                item?.update;
+
+                            if (
+                                update?.messageStubType === 1 ||
+                                update?.messageStubType === 'REVOKE'
+                            ) {
+
+                                this.emit(
+                                    'message-revoke',
+                                    {
+                                        key:
+                                            item.key,
+                                        update
+                                    }
+                                );
+
+                                console.log(
+                                    '[SCANTY ANTI-DELETE] Deletion event received:',
+                                    item.key?.id ||
+                                    'Unknown message'
+                                );
+                            }
+                        }
+                    }
+                );
+
+                /*
+                 * ==================================================
+                 * INCOMING MESSAGES
+                 * ==================================================
+                 */
+
+                socket.ev.on(
+                    'messages.upsert',
+                    event => {
+
+                        if (
+                            !event ||
+                            !Array.isArray(
+                                event.messages
+                            ) ||
+                            event.messages.length === 0
+                        ) {
+                            return;
+                        }
+
+                        const validMessages =
+                            [];
+
+                        for (
+                            const message
+                            of event.messages
+                        ) {
+
+                            if (
+                                !message ||
+                                !message.key
+                            ) {
+                                continue;
+                            }
+
+                            const jid =
+                                getRemoteJid(
+                                    message
+                                );
+
+                            if (
+                                !jid
+                            ) {
+                                continue;
+                            }
+
+                            /*
+                             * Store usable messages
+                             * for retry/decryption.
+                             */
+
+                            if (
+                                hasUsableMessagePayload(
+                                    message
+                                )
+                            ) {
+
+                                storeMessageForRetry(
+                                    message
+                                );
+                            }
+
+                            /*
+                             * Latest message cache.
+                             */
+
+                            this.lastMessages.set(
+                                jid,
+                                message
+                            );
+
+                            /*
+                             * STATUS
+                             */
+
+                            if (
+                                jid ===
+                                'status@broadcast'
+                            ) {
+
+                                this.emit(
+                                    'status',
+                                    message
+                                );
+                            }
+
+                            /*
+                             * CHAT CACHE
+                             */
+
+                            if (
+                                !this.chats.has(
+                                    jid
+                                )
+                            ) {
+
+                                this.chats.set(
+                                    jid,
+                                    {
+                                        jid,
+                                        pin:
+                                            undefined
+                                    }
+                                );
+                            }
+
+                            /*
+                             * Ignore protocol/system
+                             * messages without content.
+                             */
+
+                            if (
+                                !hasUsableMessagePayload(
+                                    message
+                                )
+                            ) {
+                                continue;
+                            }
+
+                            validMessages.push(
+                                message
+                            );
+                        }
+
+                        if (
+                            validMessages.length === 0
+                        ) {
+                            return;
+                        }
+
+                        /*
+                         * Convert messages.upsert
+                         * to LegacyClient format.
+                         */
+
+                        for (
+                            const validMessage
+                            of validMessages
+                        ) {
+
+                            const messageType =
+                                Object.keys(
+                                    validMessage.message ||
+                                    {}
+                                )[0] ||
+                                'unknown';
+
+                            console.log(
+                                '[SCANTY INCOMING]',
+                                'fromMe:',
+                                Boolean(
+                                    validMessage.key?.fromMe
+                                ),
+                                'chat:',
+                                validMessage.key?.remoteJid ||
+                                'unknown',
+                                'type:',
+                                messageType
+                            );
+
+                            this.emit(
+                                'chat-update',
+                                {
+                                    hasNewMessage:
+                                        true,
+
+                                    count:
+                                        1,
+
+                                    messages: {
+                                        all:
+                                            () => [
+                                                validMessage
+                                            ]
+                                    }
+                                }
+                            );
+                        }
+                    }
+                );
+
+                return socket;
+
+            })();
 
         try {
 
-            return await
-                this.connectingPromise;
+            return await this
+                .connectingPromise;
 
         } finally {
 
@@ -1054,7 +1159,10 @@ class LegacyClient extends EventEmitter {
         const socket =
             this.socket;
 
-        if (!socket) {
+        if (
+            !socket
+        ) {
+
             throw new Error(
                 'WhatsApp is starting. Please wait and try again.'
             );
@@ -1124,7 +1232,9 @@ class LegacyClient extends EventEmitter {
                         number
                     );
 
-            if (!code) {
+            if (
+                !code
+            ) {
 
                 throw new Error(
                     'WhatsApp did not generate a pairing code.'
@@ -1162,7 +1272,10 @@ class LegacyClient extends EventEmitter {
         oldOptions
     ) {
 
-        if (!this.socket) {
+        if (
+            !this.socket
+        ) {
+
             throw new Error(
                 'WhatsApp is not connected'
             );
