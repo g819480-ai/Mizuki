@@ -369,55 +369,20 @@ conn.on('status', async (statusMessage) => {
 
             return;
         }
-// SCANTY MD BOT - NATIVE COMMAND SYSTEM
-const nativeHandled = await handleMessage(conn, msg, config);
-
-if (nativeHandled) return;
-
-// Do not allow the legacy Mizuki handler to process
-// commands that belong to the native SCANTY command system.
+// ==================== SCANTY MD BOT NATIVE COMMAND SYSTEM ====================
 try {
-    let nativeText = '';
+    const nativeHandled = await handleMessage(conn, msg, config);
 
-    const nativeType = Object.keys(msg.message || {})[0];
-
-    if (nativeType === 'conversation') {
-        nativeText = msg.message.conversation || '';
-    }
-    else if (nativeType === 'extendedTextMessage') {
-        nativeText = msg.message.extendedTextMessage?.text || '';
-    }
-    else if (nativeType === 'imageMessage') {
-        nativeText = msg.message.imageMessage?.caption || '';
-    }
-    else if (nativeType === 'videoMessage') {
-        nativeText = msg.message.videoMessage?.caption || '';
-    }
-
-    const nativePrefixMatch =
-        typeof nativeText === 'string'
-            ? nativeText.trim().match(new RegExp(config.HANDLERS))
-            : null;
-
-    if (nativePrefixMatch) {
-        const nativeCommand = nativeText
-            .trim()
-            .slice(nativePrefixMatch[0].length)
-            .trim()
-            .split(/\s+/)[0]
-            .toLowerCase();
-
-        if (['save', 'savequoted'].includes(nativeCommand)) {
-            return;
-        }
+    if (nativeHandled) {
+        return;
     }
 } catch (error) {
     console.error(
-        '[SCANTY NATIVE COMMAND GUARD]',
+        '[SCANTY COMMAND HANDLER ERROR]',
         error?.message || error
     );
 }
-// END NATIVE COMMAND SYSTEM
+// ==================== END SCANTY MD BOT NATIVE COMMAND SYSTEM ====================
         if (!msg.message || typeof msg.message !== 'object') return;
 
 var msgType = Object.keys(msg.message)[0];
