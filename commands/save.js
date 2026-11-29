@@ -3,6 +3,7 @@
 
 const {
     downloadContentFromMessage,
+    downloadMediaMessage,
     jidNormalizedUser
 } = require('@whiskeysockets/baileys');
 
@@ -15,6 +16,7 @@ function unwrapMessage(message) {
         'ephemeralMessage',
         'viewOnceMessage',
         'viewOnceMessageV2',
+        'viewOnceMessageV2Extension',
         'documentWithCaptionMessage'
     ]) {
         if (message[type]?.message) {
@@ -37,7 +39,23 @@ function getMedia(message) {
         'sticker'
     ]) {
         const node = content[`${type}Message`];
-        if (node) return { type, node };
+
+        if (node) {
+            return { type, node };
+        }
+    }
+
+    return null;
+}
+
+function getContextInfo(message) {
+    const content = unwrapMessage(message);
+    if (!content) return null;
+
+    for (const value of Object.values(content)) {
+        if (value?.contextInfo) {
+            return value.contextInfo;
+        }
     }
 
     return null;
@@ -45,7 +63,6 @@ function getMedia(message) {
 
 async function downloadMedia(node, type) {
     const stream = await downloadContentFromMessage(node, type);
-
     const chunks = [];
 
     for await (const chunk of stream) {
@@ -59,6 +76,32 @@ async function downloadMedia(node, type) {
     }
 
     return buffer;
+}
+
+async function downloadStatusMedia(statusMessage, node, type, conn) {
+    try {
+        if (typeof downloadMediaMessage === 'function') {
+            const buffer = await downloadMediaMessage(
+                statusMessage,
+                'buffer',
+                {},
+                {
+                    logger: console,
+                    reuploadRequest: conn.updateMediaMessage
+                        ? conn.updateMediaMessage.bind(conn)
+                        : undefined
+                }
+            );
+
+            if (Buffer.isBuffer(buffer) && buffer.length) {
+                return buffer;
+            }
+        }
+    } catch (error) {
+        console.log('[SAVE] Status re-download attempt failed:', error.message);
+    }
+
+    return downloadMedia(node, type);
 }
 
 function makeMediaContent(type, node, buffer) {
@@ -102,7 +145,7 @@ function makeMediaContent(type, node, buffer) {
 module.exports = {
     name: 'save',
     aliases: ['savequoted'],
-    description: "Save quoted or Status media to the owner's DM",
+    description: 'Save quoted or Status media to the owner DM',
 
     async execute({ conn, message, reply }) {
         try {
@@ -116,12 +159,7 @@ module.exports = {
 
             const destination = jidNormalizedUser(ownerJid);
 
-            const content = unwrapMessage(message.message);
-
-            const contextInfo =
-                content?.extendedTextMessage?.contextInfo ||
-                content?.imageMessage?.contextInfo ||
-                content?.videoMessage?.contextInfo;
+            const contextInfo = getContextInfo(message.message);
 
             if (!contextInfo) {
                 return reply(
@@ -130,9 +168,9 @@ module.exports = {
             }
 
             let media = null;
-            let sourceMessage = null;
+            let buffer = null;
 
-            // Try cached Status media first.
+            // First, check the Status cache.
             if (contextInfo.stanzaId) {
                 const participant =
                     contextInfo.participant ||
@@ -145,28 +183,35 @@ module.exports = {
 
                 if (statusMessage) {
                     media = getMedia(statusMessage.message);
-                    sourceMessage = media?.node || null;
+
+                    if (media) {
+                        console.log('[SAVE] Found media in Status cache');
+
+                        buffer = await downloadStatusMedia(
+                            statusMessage,
+                            media.node,
+                            media.type,
+                            conn
+                        );
+                    }
                 }
             }
 
-            // Otherwise use normally quoted media.
+            // Otherwise, use the normally quoted message.
             if (!media && contextInfo.quotedMessage) {
                 media = getMedia(contextInfo.quotedMessage);
-                sourceMessage = media?.node || null;
             }
 
-            if (!media || !sourceMessage) {
+            if (!media) {
                 return reply(
                     '❌ Media not found. Reply directly to the original photo or video and try again.'
                 );
             }
 
-            console.log('[SAVE] Downloading:', media.type);
-
-            const buffer = await downloadMedia(
-                media.node,
-                media.type
-            );
+            if (!buffer) {
+                console.log('[SAVE] Downloading quoted media:', media.type);
+                buffer = await downloadMedia(media.node, media.type);
+            }
 
             const outgoing = makeMediaContent(
                 media.type,
@@ -181,13 +226,10 @@ module.exports = {
             return reply('✅ Media saved and sent to your private DM.');
 
         } catch (error) {
-            console.error(
-                '[SAVE ERROR]',
-                error?.stack || error
-            );
+            console.error('[SAVE ERROR]', error?.stack || error);
 
             return reply(
-                '❌ Could not save this media. Check the Render logs for the SAVE ERROR.'
+                '❌ Could not save this media. Check the Render logs for SAVE ERROR.'
             );
         }
     }
