@@ -1,3 +1,4 @@
+
 'use strict';
 
 const { jidNormalizedUser } = require('@whiskeysockets/baileys');
@@ -5,30 +6,43 @@ const { getStatus } = require('../plugins/status-cache');
 const { downloadMedia } = require('../plugins/media-downloader');
 
 function unwrapMessage(message) {
-    if (!message) return null;
+    let content = message;
 
-    for (const type of [
-        'ephemeralMessage',
-        'viewOnceMessage',
-        'viewOnceMessageV2',
-        'viewOnceMessageV2Extension',
-        'documentWithCaptionMessage'
-    ]) {
-        if (message[type]?.message) {
-            return unwrapMessage(message[type].message);
-        }
+    while (content) {
+        const wrapper = [
+            'ephemeralMessage',
+            'viewOnceMessage',
+            'viewOnceMessageV2',
+            'viewOnceMessageV2Extension',
+            'documentWithCaptionMessage'
+        ].find(type => content[type]?.message);
+
+        if (!wrapper) break;
+        content = content[wrapper].message;
     }
 
-    return message;
+    return content || {};
 }
 
 function getMedia(message) {
     const content = unwrapMessage(message);
-    if (!content) return null;
 
-    for (const type of ['image', 'video', 'audio', 'document', 'sticker']) {
-        const node = content[`${type}Message`];
-        if (node) return { type, node };
+    const types = {
+        imageMessage: 'image',
+        videoMessage: 'video',
+        audioMessage: 'audio',
+        documentMessage: 'document',
+        stickerMessage: 'sticker'
+    };
+
+    for (const [messageType, type] of Object.entries(types)) {
+        if (content[messageType]) {
+            return {
+                type,
+                node: content[messageType],
+                messageType
+            };
+        }
     }
 
     return null;
@@ -36,10 +50,11 @@ function getMedia(message) {
 
 function getContextInfo(message) {
     const content = unwrapMessage(message);
-    if (!content) return null;
 
     for (const value of Object.values(content)) {
-        if (value?.contextInfo) return value.contextInfo;
+        if (value?.contextInfo?.quotedMessage) {
+            return value.contextInfo;
+        }
     }
 
     return null;
@@ -53,65 +68,86 @@ function makeMediaContent(type, node, buffer) {
                 caption: node.caption || '📥 Saved by SCANTY MD BOT',
                 mimetype: node.mimetype || 'image/jpeg'
             };
+
         case 'video':
             return {
                 video: buffer,
                 caption: node.caption || '📥 Saved by SCANTY MD BOT',
                 mimetype: node.mimetype || 'video/mp4'
             };
+
         case 'audio':
             return {
                 audio: buffer,
                 mimetype: node.mimetype || 'audio/mpeg',
                 ptt: Boolean(node.ptt)
             };
+
         case 'document':
             return {
                 document: buffer,
                 mimetype: node.mimetype || 'application/octet-stream',
                 fileName: node.fileName || 'saved-file'
             };
+
         case 'sticker':
-            return { sticker: buffer };
+            return {
+                sticker: buffer
+            };
+
         default:
-            throw new Error('Unsupported media type');
+            throw new Error('Unsupported media type: ' + type);
     }
 }
 
 module.exports = {
     name: 'save',
     aliases: ['savequoted'],
-    description: 'Save quoted or Status media to the owner DM',
+    description: 'Save quoted or WhatsApp Status media to owner DM',
 
     async execute({ conn, message, reply }) {
         try {
-            console.log('[SAVE] Command reached');
+            console.log('[SAVE] BWM-style media handler started');
 
             const ownerJid = conn.user?.jid || conn.user?.id;
+
             if (!ownerJid) {
                 return reply('❌ Could not identify the bot owner.');
             }
 
             const destination = jidNormalizedUser(ownerJid);
+            const quoted = message.quoted;
             const contextInfo = getContextInfo(message.message);
 
-            if (!contextInfo) {
-                return reply('❌ Reply directly to a photo, video, or other media with .save');
+            if (!quoted && !contextInfo) {
+                return reply(
+                    '❌ Reply directly to a photo, video, audio, document or sticker with .save'
+                );
             }
 
             let media = null;
             let buffer = null;
 
-            // Check cached WhatsApp Status first.
-            if (contextInfo.stanzaId) {
-                const participant = contextInfo.participant || contextInfo.remoteJid;
-                const statusMessage = getStatus(contextInfo.stanzaId, participant);
+            /*
+             * First: check the received WhatsApp Status cache.
+             */
+            if (contextInfo?.stanzaId) {
+                const participant =
+                    contextInfo.participant ||
+                    contextInfo.remoteJid ||
+                    null;
+
+                const statusMessage = getStatus(
+                    contextInfo.stanzaId,
+                    participant
+                );
 
                 if (statusMessage) {
                     media = getMedia(statusMessage.message);
 
                     if (media) {
-                        console.log('[SAVE] Found media in Status cache');
+                        console.log('[SAVE] Found original media in Status cache');
+
                         buffer = await downloadMedia(
                             conn,
                             statusMessage,
@@ -122,34 +158,65 @@ module.exports = {
                 }
             }
 
-            // Otherwise, use the normally quoted message.
-            if (!media && contextInfo.quotedMessage) {
+            /*
+             * Second: use BWM-style serialized quoted media.
+             */
+            if (!media && quoted) {
+                const quotedContent = quoted.message || {};
+                const quotedMedia = getMedia(quotedContent);
+
+                if (quotedMedia) {
+                    media = quotedMedia;
+
+                    console.log(
+                        '[SAVE] Downloading with BWM-style quoted.download():',
+                        media.type
+                    );
+
+                    if (typeof quoted.download === 'function') {
+                        buffer = await quoted.download();
+                    }
+                }
+            }
+
+            /*
+             * Third: use the original quoted message as fallback.
+             */
+            if (!media && contextInfo?.quotedMessage) {
                 media = getMedia(contextInfo.quotedMessage);
             }
 
             if (!media) {
-                return reply('❌ Media not found. Reply directly to the original photo or video and try again.');
+                return reply(
+                    '❌ Media not found. Reply directly to the original photo or video and try again.'
+                );
             }
 
             if (!buffer) {
-                const quotedMessage = {
-                    key: {
-                        remoteJid: message.key?.remoteJid,
-                        id: contextInfo.stanzaId,
-                        participant: contextInfo.participant,
-                        fromMe: false
-                    },
-                    message: contextInfo.quotedMessage
-                };
+                if (!contextInfo?.quotedMessage) {
+                    throw new Error('Quoted media content is unavailable');
+                }
 
-                console.log('[SAVE] Downloading quoted media:', media.type);
+                console.log('[SAVE] Using direct media downloader:', media.type);
 
                 buffer = await downloadMedia(
                     conn,
-                    quotedMessage,
+                    {
+                        key: {
+                            remoteJid: message.key.remoteJid,
+                            id: contextInfo.stanzaId,
+                            participant: contextInfo.participant,
+                            fromMe: false
+                        },
+                        message: contextInfo.quotedMessage
+                    },
                     media.node,
                     media.type
                 );
+            }
+
+            if (!Buffer.isBuffer(buffer) || !buffer.length) {
+                throw new Error('Media download returned an empty buffer');
             }
 
             await conn.sendMessage(
@@ -157,12 +224,21 @@ module.exports = {
                 makeMediaContent(media.type, media.node, buffer)
             );
 
-            console.log('[SAVE] Successfully sent to owner DM');
+            console.log(
+                '[SAVE] Successfully saved:',
+                media.type,
+                buffer.length,
+                'bytes'
+            );
+
             return reply('✅ Media saved and sent to your private DM.');
 
         } catch (error) {
             console.error('[SAVE ERROR]', error?.stack || error);
-            return reply('❌ Could not save this media. Check the Render logs for SAVE ERROR.');
+
+            return reply(
+                '❌ Could not save this media. Check the Render logs for SAVE ERROR.'
+            );
         }
     }
 };
