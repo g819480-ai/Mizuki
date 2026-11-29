@@ -592,9 +592,9 @@ try {
 // ==================== END SCANTY MD BOT ERROR HANDLER ====================
 
                     } // End sendMsg
-                } // End command callback
+                
             } // End events.commands.map callback
-        ); // End events.commands.map
+        
 
     }); // End chat-update
 
