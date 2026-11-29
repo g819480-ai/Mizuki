@@ -491,7 +491,9 @@ var arg = args.join(' ');
                 );
             }
         }
-
+if (command == 'save' || command == 'savequoted') {
+    return;
+}
         // ==================== Message Handler ====================
         try {
             if (!msg.message) return;
