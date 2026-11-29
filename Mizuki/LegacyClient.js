@@ -818,7 +818,7 @@ class LegacyClient extends EventEmitter {
                  * INCOMING MESSAGES
                  * ==================================================
                  */
-                */
+                
 
                 socket.ev.on(
                     'messages.upsert',
