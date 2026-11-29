@@ -591,14 +591,6 @@ try {
 
 // ==================== END SCANTY MD BOT ERROR HANDLER ====================
 
-                    } // End sendMsg
-                
-            } // End events.commands.map callback
-        
-
-    }); // End chat-update
-
-
     try {
         await conn.connect();
     } catch (error) {
