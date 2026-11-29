@@ -1,11 +1,10 @@
-
 'use strict';
 
 const {
-    downloadMediaMessage,
-    downloadContentFromMessage,
     jidNormalizedUser
 } = require('@whiskeysockets/baileys');
+
+const { downloadMedia } = require('../plugins/media-downloader');
 
 function unwrapMessage(message) {
     let content = message;
@@ -54,50 +53,10 @@ function getMedia(message) {
     for (const type of ['image', 'video', 'audio', 'document']) {
         const node = content[`${type}Message`];
 
-        if (node) {
-            return { type, node, content };
-        }
+        if (node) return { type, node };
     }
 
     return null;
-}
-
-async function downloadMedia(quoted, media) {
-    try {
-        const buffer = await downloadMediaMessage(
-            quoted,
-            'buffer',
-            {},
-            {
-                logger: console
-            }
-        );
-
-        if (Buffer.isBuffer(buffer) && buffer.length) {
-            return buffer;
-        }
-    } catch (error) {
-        console.log('[VV] Primary download failed:', error.message);
-    }
-
-    const stream = await downloadContentFromMessage(
-        media.node,
-        media.type
-    );
-
-    const chunks = [];
-
-    for await (const chunk of stream) {
-        chunks.push(chunk);
-    }
-
-    const buffer = Buffer.concat(chunks);
-
-    if (!buffer.length) {
-        throw new Error('Downloaded media is empty');
-    }
-
-    return buffer;
 }
 
 function getEmoji(args) {
@@ -117,17 +76,13 @@ module.exports = {
             const quoted = getQuotedMessage(message);
 
             if (!quoted) {
-                return reply(
-                    '👁️ Reply directly to a view-once picture or video with .vv'
-                );
+                return reply('👁️ Reply directly to a view-once picture or video with .vv');
             }
 
             const media = getMedia(quoted);
 
             if (!media) {
-                return reply(
-                    '⚠️ The replied message does not contain supported media.'
-                );
+                return reply('⚠️ The replied message does not contain supported media.');
             }
 
             const ownerJid = conn.user?.jid || conn.user?.id;
@@ -141,7 +96,12 @@ module.exports = {
 
             console.log('[VV] Downloading quoted media:', media.type);
 
-            const buffer = await downloadMedia(quoted, media);
+            const buffer = await downloadMedia(
+                conn,
+                quoted,
+                media.node,
+                media.type
+            );
 
             const original = media.node;
             const mimetype = original.mimetype ||
@@ -153,23 +113,11 @@ module.exports = {
             let payload;
 
             if (media.type === 'image') {
-                payload = {
-                    image: buffer,
-                    mimetype,
-                    caption: emoji
-                };
+                payload = { image: buffer, mimetype, caption: emoji };
             } else if (media.type === 'video') {
-                payload = {
-                    video: buffer,
-                    mimetype,
-                    caption: emoji
-                };
+                payload = { video: buffer, mimetype, caption: emoji };
             } else if (media.type === 'audio') {
-                payload = {
-                    audio: buffer,
-                    mimetype,
-                    ptt: Boolean(original.ptt)
-                };
+                payload = { audio: buffer, mimetype, ptt: Boolean(original.ptt) };
             } else {
                 payload = {
                     document: buffer,
@@ -191,9 +139,7 @@ module.exports = {
         } catch (error) {
             console.error('[VV ERROR]', error?.stack || error);
 
-            return reply(
-                '❌ Could not retrieve this media. Check the Render logs for VV ERROR.'
-            );
+            return reply('❌ Could not retrieve this media. Check the Render logs for VV ERROR.');
         }
     }
 };
