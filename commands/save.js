@@ -45,6 +45,7 @@ module.exports = {
 
     async execute({ conn, message, reply }) {
         try {
+            console.log('🔥 SAVE COMMAND REACHED');
             const contextInfo =
                 message.message?.extendedTextMessage?.contextInfo;
             console.log(
