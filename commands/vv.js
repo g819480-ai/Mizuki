@@ -1,3 +1,4 @@
+
 'use strict';
 
 const {
@@ -25,35 +26,23 @@ function unwrapMessage(message) {
     return content || {};
 }
 
-function getQuotedMessage(message) {
-    const content = message?.message || {};
+function getMedia(message) {
+    const content = unwrapMessage(message);
 
-    for (const value of Object.values(content)) {
-        const context = value?.contextInfo;
+    const types = {
+        imageMessage: 'image',
+        videoMessage: 'video',
+        audioMessage: 'audio',
+        documentMessage: 'document'
+    };
 
-        if (context?.quotedMessage) {
+    for (const [messageType, type] of Object.entries(types)) {
+        if (content[messageType]) {
             return {
-                key: {
-                    remoteJid: message.key.remoteJid,
-                    id: context.stanzaId,
-                    participant: context.participant,
-                    fromMe: false
-                },
-                message: context.quotedMessage
+                type,
+                node: content[messageType]
             };
         }
-    }
-
-    return null;
-}
-
-function getMedia(message) {
-    const content = unwrapMessage(message?.message);
-
-    for (const type of ['image', 'video', 'audio', 'document']) {
-        const node = content[`${type}Message`];
-
-        if (node) return { type, node };
     }
 
     return null;
@@ -71,18 +60,28 @@ module.exports = {
     description: 'Save quoted view-once media to owner DM',
     ownerOnly: true,
 
-    async execute({ conn, message, args, reply }) {
+    async execute({ conn, message, quoted, args, reply }) {
         try {
-            const quoted = getQuotedMessage(message);
+            console.log('[VV] BWM-style handler started');
 
             if (!quoted) {
-                return reply('👁️ Reply directly to a view-once picture or video with .vv');
+                return reply(
+                    '👁️ Reply directly to a view-once picture or video with .vv'
+                );
             }
 
-            const media = getMedia(quoted);
+            if (quoted.type !== 'view_once') {
+                return reply(
+                    '⚠️ The replied message is not recognized as view-once media.'
+                );
+            }
+
+            const media = getMedia(quoted.message);
 
             if (!media) {
-                return reply('⚠️ The replied message does not contain supported media.');
+                return reply(
+                    '⚠️ Unsupported media. Reply to a view-once picture or video.'
+                );
             }
 
             const ownerJid = conn.user?.jid || conn.user?.id;
@@ -92,18 +91,32 @@ module.exports = {
             }
 
             const destination = jidNormalizedUser(ownerJid);
-            const emoji = getEmoji(args);
+            const emoji = getEmoji(args || []);
+
+            let buffer;
 
             console.log('[VV] Downloading quoted media:', media.type);
 
-            const buffer = await downloadMedia(
-                conn,
-                quoted,
-                media.node,
-                media.type
-            );
+            if (typeof quoted.download === 'function') {
+                buffer = await quoted.download();
+            } else {
+                buffer = await downloadMedia(
+                    conn,
+                    {
+                        key: quoted.key,
+                        message: quoted.message
+                    },
+                    media.node,
+                    media.type
+                );
+            }
+
+            if (!Buffer.isBuffer(buffer) || !buffer.length) {
+                throw new Error('View-once download returned an empty buffer');
+            }
 
             const original = media.node;
+
             const mimetype = original.mimetype ||
                 (media.type === 'image' ? 'image/jpeg' :
                  media.type === 'video' ? 'video/mp4' :
@@ -113,11 +126,23 @@ module.exports = {
             let payload;
 
             if (media.type === 'image') {
-                payload = { image: buffer, mimetype, caption: emoji };
+                payload = {
+                    image: buffer,
+                    mimetype,
+                    caption: emoji
+                };
             } else if (media.type === 'video') {
-                payload = { video: buffer, mimetype, caption: emoji };
+                payload = {
+                    video: buffer,
+                    mimetype,
+                    caption: emoji
+                };
             } else if (media.type === 'audio') {
-                payload = { audio: buffer, mimetype, ptt: Boolean(original.ptt) };
+                payload = {
+                    audio: buffer,
+                    mimetype,
+                    ptt: Boolean(original.ptt)
+                };
             } else {
                 payload = {
                     document: buffer,
@@ -126,20 +151,23 @@ module.exports = {
                 };
             }
 
-            await conn.sendMessage(destination, {
-                text: `${emoji} View-once media saved.`
-            });
-
             await conn.sendMessage(destination, payload);
 
-            console.log('[VV] Successfully sent media to owner DM');
+            console.log(
+                '[VV] Successfully sent:',
+                media.type,
+                buffer.length,
+                'bytes'
+            );
 
             return reply('✅ View-once media saved to your private DM.');
 
         } catch (error) {
             console.error('[VV ERROR]', error?.stack || error);
 
-            return reply('❌ Could not retrieve this media. Check the Render logs for VV ERROR.');
+            return reply(
+                '❌ Could not retrieve this media. Check Render logs for VV ERROR.'
+            );
         }
     }
 };
