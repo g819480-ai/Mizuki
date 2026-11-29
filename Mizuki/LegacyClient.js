@@ -100,140 +100,141 @@ const retryCache = {
 
 /*
  * ==========================================================
- * MESSAGE RETRY STORE
+ * MESSAGE RETRY STORE — LID / PN ALIASES
  * ==========================================================
  */
 
 const messageRetryStore = new Map();
 
-function makeMessageStoreKey(key) {
-    if (!key || !key.remoteJid || !key.id) {
+function normalizeRetryJid(jid) {
+    if (!jid || typeof jid !== 'string') {
         return null;
     }
 
-    return `${key.remoteJid}:${key.id}`;
+    return jid.trim().toLowerCase();
+}
+
+function makeMessageStoreKey(key) {
+    if (!key || !key.id) {
+        return null;
+    }
+
+    const id = String(key.id);
+
+    const remoteJid = normalizeRetryJid(key.remoteJid);
+    if (remoteJid) {
+        return `${remoteJid}:${id}`;
+    }
+
+    const participant = normalizeRetryJid(key.participant);
+    if (participant) {
+        return `${participant}:${id}`;
+    }
+
+    const participantPn = normalizeRetryJid(key.participantPn);
+    if (participantPn) {
+        return `${participantPn}:${id}`;
+    }
+
+    return null;
+}
+
+function storeRetryAlias(jid, id, message) {
+    const normalizedJid = normalizeRetryJid(jid);
+
+    if (!normalizedJid || !id || !message) {
+        return;
+    }
+
+    messageRetryStore.set(
+        `${normalizedJid}:${id}`,
+        message
+    );
 }
 
 function storeMessageForRetry(message) {
-    const storeKey = makeMessageStoreKey(message?.key);
-
     if (
-        !storeKey ||
+        !message?.key?.id ||
         !message?.message ||
         typeof message.message !== 'object'
     ) {
         return;
     }
 
-    messageRetryStore.set(
-        storeKey,
-        message.message
-    );
+    const key = message.key;
+    const id = String(key.id);
+    const payload = message.message;
 
-    /*
-     * Also store participant aliases.
-     * This helps with WhatsApp LID / PN message retries.
-     */
-    const participant =
-        message?.key?.participant;
+    const primaryKey = makeMessageStoreKey(key);
 
-    const participantPn =
-        message?.key?.participantPn;
-
-    if (
-        participant &&
-        message?.key?.id
-    ) {
-        messageRetryStore.set(
-            `${participant}:${message.key.id}`,
-            message.message
-        );
+    if (primaryKey) {
+        messageRetryStore.set(primaryKey, payload);
     }
 
-    if (
-        participantPn &&
-        message?.key?.id
-    ) {
-        messageRetryStore.set(
-            `${participantPn}:${message.key.id}`,
-            message.message
-        );
-    }
+    // Keep every available WhatsApp JID representation.
+    storeRetryAlias(key.remoteJid, id, payload);
+    storeRetryAlias(key.participant, id, payload);
+    storeRetryAlias(key.participantPn, id, payload);
 
-    while (
-        messageRetryStore.size > 10000
-    ) {
+    while (messageRetryStore.size > 10000) {
         const oldestKey =
             messageRetryStore.keys().next().value;
 
-        if (
-            oldestKey !== undefined
-        ) {
-            messageRetryStore.delete(
-                oldestKey
-            );
-        } else {
+        if (oldestKey === undefined) {
             break;
         }
+
+        messageRetryStore.delete(oldestKey);
     }
 }
 
 async function getMessageForRetry(key) {
-    if (
-        !key ||
-        !key.id
-    ) {
+    if (!key || !key.id) {
         return undefined;
     }
 
-    const possibleKeys = [];
+    const id = String(key.id);
 
-    if (
-        key.remoteJid
-    ) {
-        possibleKeys.push(
-            `${key.remoteJid}:${key.id}`
-        );
-    }
-
-    if (
-        key.participant
-    ) {
-        possibleKeys.push(
-            `${key.participant}:${key.id}`
-        );
-    }
-
-    if (
+    const possibleJids = [
+        key.remoteJid,
+        key.participant,
         key.participantPn
-    ) {
-        possibleKeys.push(
-            `${key.participantPn}:${key.id}`
-        );
+    ]
+        .map(normalizeRetryJid)
+        .filter(Boolean);
+
+    const uniqueJids = [...new Set(possibleJids)];
+
+    // First try exact JID aliases.
+    for (const jid of uniqueJids) {
+        const storeKey = `${jid}:${id}`;
+        const message = messageRetryStore.get(storeKey);
+
+        if (message) {
+            console.log(`[SCANTY RETRY] Message found: ${storeKey}`);
+            return message;
+        }
     }
 
-    for (
-        const storeKey of possibleKeys
-    ) {
-        const message =
-            messageRetryStore.get(
-                storeKey
-            );
-
-        if (
-            message
-        ) {
+    // Last-resort lookup by message ID for LID/PN mismatches.
+    for (const [storeKey, message] of messageRetryStore) {
+        if (storeKey.endsWith(`:${id}`)) {
             console.log(
-                `[SCANTY RETRY] Message found: ${storeKey}`
+                `[SCANTY RETRY] Message found by ID alias: ${storeKey}`
             );
-
             return message;
         }
     }
 
     console.warn(
         '[SCANTY RETRY] Message not found:',
-        JSON.stringify(key)
+        JSON.stringify({
+            id: key.id,
+            remoteJid: key.remoteJid,
+            participant: key.participant,
+            participantPn: key.participantPn,
+            fromMe: key.fromMe
+        })
     );
 
     return undefined;
@@ -250,9 +251,7 @@ function hasUsableMessagePayload(message) {
         message &&
         message.message &&
         typeof message.message === 'object' &&
-        Object.keys(
-            message.message
-        ).length > 0
+        Object.keys(message.message).length > 0
     );
 }
 
@@ -356,9 +355,7 @@ class LegacyClient extends EventEmitter {
 
         this.shouldReconnect = true;
 
-        if (
-            this.connectingPromise
-        ) {
+        if (this.connectingPromise) {
             return this.connectingPromise;
         }
 
@@ -381,22 +378,15 @@ class LegacyClient extends EventEmitter {
                  * ==================================================
                  */
 
-                if (
-                    !this.authStorage
-                ) {
+                if (!this.authStorage) {
                     this.authStorage =
                         await useMongoDBAuthState();
                 }
 
-                this.emit(
-                    'connecting'
-                );
+                this.emit('connecting');
 
-                this.connectionOpen =
-                    false;
-
-                this.lastCloseHandled =
-                    false;
+                this.connectionOpen = false;
+                this.lastCloseHandled = false;
 
                 /*
                  * ==================================================
@@ -413,9 +403,7 @@ class LegacyClient extends EventEmitter {
 
                     if (
                         latest &&
-                        Array.isArray(
-                            latest.version
-                        )
+                        Array.isArray(latest.version)
                     ) {
 
                         baileysVersion =
@@ -424,7 +412,9 @@ class LegacyClient extends EventEmitter {
                         this.version =
                             latest.version;
 
-                        console.log(
+
+
+                                            console.log(
                             `[SCANTY] Using latest Baileys version: ${latest.version.join('.')}`
                         );
 
@@ -467,9 +457,6 @@ class LegacyClient extends EventEmitter {
                  * ==================================================
                  * SOCKET OPTIONS
                  * ==================================================
-                 *
-                 * IMPORTANT:
-                 * getMessage MUST be inside this object.
                  */
 
                 const socketOptions = {
@@ -602,13 +589,7 @@ class LegacyClient extends EventEmitter {
                             qr
                         } = update;
 
-                        /*
-                         * QR
-                         */
-
-                        if (
-                            qr
-                        ) {
+                        if (qr) {
 
                             console.log(
                                 'SCANTY MD BOT: New WhatsApp QR received'
@@ -619,10 +600,6 @@ class LegacyClient extends EventEmitter {
                                 qr
                             );
                         }
-
-                        /*
-                         * CONNECTING
-                         */
 
                         if (
                             connection ===
@@ -636,10 +613,6 @@ class LegacyClient extends EventEmitter {
                                 'connecting'
                             );
                         }
-
-                        /*
-                         * OPEN
-                         */
 
                         if (
                             connection ===
@@ -718,10 +691,6 @@ class LegacyClient extends EventEmitter {
                                 'open'
                             );
                         }
-
-                        /*
-                         * CLOSED
-                         */
 
                         if (
                             connection ===
@@ -849,6 +818,7 @@ class LegacyClient extends EventEmitter {
                  * INCOMING MESSAGES
                  * ==================================================
                  */
+                */
 
                 socket.ev.on(
                     'messages.upsert',
@@ -864,142 +834,70 @@ class LegacyClient extends EventEmitter {
                             return;
                         }
 
-                        const validMessages =
-                            [];
+                        const validMessages = [];
 
-                        for (
-                            const message
-                            of event.messages
-                        ) {
+                        for (const message of event.messages) {
 
-                            if (
-                                !message ||
-                                !message.key
-                            ) {
+                            if (!message || !message.key) {
                                 continue;
                             }
 
-                            const jid =
-                                getRemoteJid(
-                                    message
-                                );
+                            const jid = getRemoteJid(message);
 
-                            if (
-                                !jid
-                            ) {
+                            if (!jid) {
                                 continue;
                             }
 
-                            /*
-                             * Store usable messages
-                             * for retry/decryption.
-                             */
-
-                            if (
-                                hasUsableMessagePayload(
-                                    message
-                                )
-                            ) {
-
-                                storeMessageForRetry(
-                                    message
-                                );
+                            // Store usable messages for retry/decryption.
+                            if (hasUsableMessagePayload(message)) {
+                                storeMessageForRetry(message);
                             }
 
-                            /*
-                             * Latest message cache.
-                             */
+                            // Latest message cache.
+                            this.lastMessages.set(jid, message);
 
-                            this.lastMessages.set(
-                                jid,
-                                message
-                            );
-
-                            /*
-                             * STATUS
-                             */
-
-                            if (
-                                jid ===
-                                'status@broadcast'
-                            ) {
-
-                                this.emit(
-                                    'status',
-                                    message
-                                );
+                            // Status messages are emitted for status handling.
+                            if (jid === 'status@broadcast') {
+                                this.emit('status', message);
                             }
 
-                            /*
-                             * CHAT CACHE
-                             */
-
-                            if (
-                                !this.chats.has(
-                                    jid
-                                )
-                            ) {
-
+                            // Chat cache.
+                            if (!this.chats.has(jid)) {
                                 this.chats.set(
                                     jid,
                                     {
                                         jid,
-                                        pin:
-                                            undefined
+                                        pin: undefined
                                     }
                                 );
                             }
 
-                            /*
-                             * Ignore protocol/system
-                             * messages without content.
-                             */
-
-                            if (
-                                !hasUsableMessagePayload(
-                                    message
-                                )
-                            ) {
+                            // Ignore protocol/system messages without content.
+                            if (!hasUsableMessagePayload(message)) {
                                 continue;
                             }
 
-                            validMessages.push(
-                                message
-                            );
+                            validMessages.push(message);
                         }
 
-                        if (
-                            validMessages.length === 0
-                        ) {
+                        if (validMessages.length === 0) {
                             return;
                         }
 
-                        /*
-                         * Convert messages.upsert
-                         * to LegacyClient format.
-                         */
-
-                        for (
-                            const validMessage
-                            of validMessages
-                        ) {
+                        // Convert messages.upsert to LegacyClient format.
+                        for (const validMessage of validMessages) {
 
                             const messageType =
                                 Object.keys(
-                                    validMessage.message ||
-                                    {}
-                                )[0] ||
-                                'unknown';
+                                    validMessage.message || {}
+                                )[0] || 'unknown';
 
                             console.log(
                                 '[SCANTY INCOMING]',
                                 'fromMe:',
-                                Boolean(
-                                    validMessage.key?.fromMe
-                                ),
+                                Boolean(validMessage.key?.fromMe),
                                 'chat:',
-                                validMessage.key?.remoteJid ||
-                                'unknown',
+                                validMessage.key?.remoteJid || 'unknown',
                                 'type:',
                                 messageType
                             );
@@ -1007,17 +905,10 @@ class LegacyClient extends EventEmitter {
                             this.emit(
                                 'chat-update',
                                 {
-                                    hasNewMessage:
-                                        true,
-
-                                    count:
-                                        1,
-
+                                    hasNewMessage: true,
+                                    count: 1,
                                     messages: {
-                                        all:
-                                            () => [
-                                                validMessage
-                                            ]
+                                        all: () => [validMessage]
                                     }
                                 }
                             );
@@ -1031,13 +922,11 @@ class LegacyClient extends EventEmitter {
 
         try {
 
-            return await this
-                .connectingPromise;
+            return await this.connectingPromise;
 
         } finally {
 
-            this.connectingPromise =
-                null;
+            this.connectingPromise = null;
         }
     }
 
@@ -1076,15 +965,10 @@ class LegacyClient extends EventEmitter {
             setTimeout(
                 async () => {
 
-                    this.reconnectTimer =
-                        null;
+                    this.reconnectTimer = null;
+                    this.lastCloseHandled = false;
 
-                    this.lastCloseHandled =
-                        false;
-
-                    if (
-                        !this.shouldReconnect
-                    ) {
+                    if (!this.shouldReconnect) {
                         return;
                     }
 
@@ -1096,8 +980,7 @@ class LegacyClient extends EventEmitter {
 
                         console.error(
                             'SCANTY MD BOT reconnect failed:',
-                            error?.message ||
-                            error
+                            error?.message || error
                         );
 
                         this.scheduleReconnect();
@@ -1114,9 +997,7 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async requestPairingCode(
-        phoneNumber
-    ) {
+    async requestPairingCode(phoneNumber) {
 
         if (
             this.authStorage
@@ -1131,37 +1012,22 @@ class LegacyClient extends EventEmitter {
         }
 
         const number =
-            String(
-                phoneNumber ||
-                ''
-            ).replace(
-                /\D/g,
-                ''
-            );
+            String(phoneNumber || '').replace(/\D/g, '');
 
-        if (
-            !/^\d{8,15}$/.test(
-                number
-            )
-        ) {
+        if (!/^\d{8,15}$/.test(number)) {
 
             throw new Error(
                 'Enter a valid phone number with country code'
             );
         }
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
             await this.connect();
         }
 
-        const socket =
-            this.socket;
+        const socket = this.socket;
 
-        if (
-            !socket
-        ) {
+        if (!socket) {
 
             throw new Error(
                 'WhatsApp is starting. Please wait and try again.'
@@ -1169,9 +1035,7 @@ class LegacyClient extends EventEmitter {
         }
 
         if (
-            typeof socket
-                .waitForSocketOpen !==
-            'function'
+            typeof socket.waitForSocketOpen !== 'function'
         ) {
 
             throw new Error(
@@ -1185,29 +1049,24 @@ class LegacyClient extends EventEmitter {
 
                 socket.waitForSocketOpen(),
 
-                new Promise(
-                    (_, reject) => {
+                new Promise((_, reject) => {
 
-                        setTimeout(
-                            () => {
+                    setTimeout(
+                        () => {
 
-                                reject(
-                                    new Error(
-                                        'WhatsApp connection timed out. Wait for a fresh QR code and try again.'
-                                    )
-                                );
+                            reject(
+                                new Error(
+                                    'WhatsApp connection timed out. Wait for a fresh QR code and try again.'
+                                )
+                            );
 
-                            },
-                            20000
-                        );
-                    }
-                )
+                        },
+                        20000
+                    );
+                })
             ]);
 
-            if (
-                socket !==
-                this.socket
-            ) {
+            if (socket !== this.socket) {
 
                 throw new Error(
                     'WhatsApp is reconnecting. Please wait and try again.'
@@ -1227,14 +1086,9 @@ class LegacyClient extends EventEmitter {
             }
 
             const code =
-                await socket
-                    .requestPairingCode(
-                        number
-                    );
+                await socket.requestPairingCode(number);
 
-            if (
-                !code
-            ) {
+            if (!code) {
 
                 throw new Error(
                     'WhatsApp did not generate a pairing code.'
@@ -1251,8 +1105,7 @@ class LegacyClient extends EventEmitter {
 
             console.error(
                 'SCANTY MD BOT pairing code generation error:',
-                error?.message ||
-                error
+                error?.message || error
             );
 
             throw error;
@@ -1273,7 +1126,9 @@ class LegacyClient extends EventEmitter {
     ) {
 
         if (
-            !this.socket
+
+
+                        !this.socket
         ) {
 
             throw new Error(
@@ -1284,137 +1139,74 @@ class LegacyClient extends EventEmitter {
         let payload;
         let options = {};
 
-        /*
-         * STRING
-         */
+        // STRING
+        if (typeof content === 'string') {
 
-        if (
-            typeof content ===
-            'string'
-        ) {
-
-            if (
-                typeOrOptions ===
-                MessageType.image
-            ) {
+            if (typeOrOptions === MessageType.image) {
 
                 payload = {
                     image: {
-                        url:
-                            content
+                        url: content
                     },
-                    ...(oldOptions ||
-                        {})
+                    ...(oldOptions || {})
                 };
 
-            } else if (
-                typeOrOptions ===
-                MessageType.video
-            ) {
+            } else if (typeOrOptions === MessageType.video) {
 
                 payload = {
                     video: {
-                        url:
-                            content
+                        url: content
                     },
-                    ...(oldOptions ||
-                        {})
+                    ...(oldOptions || {})
                 };
 
             } else {
 
                 payload = {
-                    text:
-                        content
+                    text: content
                 };
 
-                options =
-                    typeOrOptions ||
-                    {};
+                options = typeOrOptions || {};
             }
 
         }
 
-        /*
-         * BUFFER
-         */
+        // BUFFER
+        else if (Buffer.isBuffer(content)) {
 
-        else if (
-            Buffer.isBuffer(
-                content
-            )
-        ) {
+            const mediaOptions = oldOptions || {};
 
-            const mediaOptions =
-                oldOptions ||
-                {};
-
-            if (
-                typeOrOptions ===
-                MessageType.image
-            ) {
+            if (typeOrOptions === MessageType.image) {
 
                 payload = {
-                    image:
-                        content,
-
-                    mimetype:
-                        mediaOptions
-                            .mimetype ||
-                        'image/jpeg',
-
-                    caption:
-                        mediaOptions
-                            .caption
+                    image: content,
+                    mimetype: mediaOptions.mimetype || 'image/jpeg',
+                    caption: mediaOptions.caption
                 };
 
-            } else if (
-                typeOrOptions ===
-                MessageType.video
-            ) {
+            } else if (typeOrOptions === MessageType.video) {
 
                 payload = {
-                    video:
-                        content,
-
-                    mimetype:
-                        mediaOptions
-                            .mimetype ||
-                        'video/mp4',
-
-                    caption:
-                        mediaOptions
-                            .caption,
-
-                    gifPlayback:
-                        mediaOptions
-                            .mimetype ===
-                        Mimetype.gif
+                    video: content,
+                    mimetype: mediaOptions.mimetype || 'video/mp4',
+                    caption: mediaOptions.caption,
+                    gifPlayback: mediaOptions.mimetype === Mimetype.gif
                 };
 
             } else {
 
                 payload = {
-                    document:
-                        content
+                    document: content
                 };
             }
 
         }
 
-        /*
-         * OBJECT
-         */
-
+        // OBJECT
         else {
 
-            payload =
-                content ||
-                {};
-
-            options =
-                typeOrOptions ||
-                {};
+            payload = content || {};
+            options = typeOrOptions || {};
         }
 
         return this.socket.sendMessage(
@@ -1430,20 +1222,15 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async setStatus(
-        status
-    ) {
+    async setStatus(status) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
             return false;
         }
 
-        return this.socket
-            .updateProfileStatus(
-                String(status)
-            );
+        return this.socket.updateProfileStatus(
+            String(status)
+        );
     }
 
     /*
@@ -1452,28 +1239,19 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async updatePresence(
-        jid,
-        presence
-    ) {
+    async updatePresence(jid, presence) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
             return false;
         }
 
-        return this.socket
-            .sendPresenceUpdate(
-                presence,
-                jid
-            );
+        return this.socket.sendPresenceUpdate(
+            presence,
+            jid
+        );
     }
 
-    async sendPresenceUpdate(
-        presence,
-        jid
-    ) {
+    async sendPresenceUpdate(presence, jid) {
 
         return this.updatePresence(
             jid,
@@ -1487,20 +1265,13 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async readMessages(
-        keys
-    ) {
+    async readMessages(keys) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
             return false;
         }
 
-        return this.socket
-            .readMessages(
-                keys
-            );
+        return this.socket.readMessages(keys);
     }
 
     /*
@@ -1509,31 +1280,22 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async chatRead(
-        jid
-    ) {
+    async chatRead(jid) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
             return false;
         }
 
         const lastMessage =
-            this.lastMessages.get(
-                jid
-            );
+            this.lastMessages.get(jid);
 
-        if (
-            !lastMessage?.key
-        ) {
+        if (!lastMessage?.key) {
             return false;
         }
 
-        return this.socket
-            .readMessages([
-                lastMessage.key
-            ]);
+        return this.socket.readMessages([
+            lastMessage.key
+        ]);
     }
 
     /*
@@ -1547,9 +1309,7 @@ class LegacyClient extends EventEmitter {
         filename
     ) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
 
             throw new Error(
                 'WhatsApp is not connected'
@@ -1562,20 +1322,16 @@ class LegacyClient extends EventEmitter {
                 'buffer',
                 {},
                 {
-                    logger:
-                        this.logger,
+                    logger: this.logger,
 
                     reuploadRequest:
-                        this.socket
-                            .updateMediaMessage
+                        this.socket.updateMediaMessage
                 }
             );
 
         const output =
             filename ||
-            message
-                ?.key
-                ?.id ||
+            message?.key?.id ||
             `scanty-${Date.now()}`;
 
         const target =
@@ -1597,13 +1353,9 @@ class LegacyClient extends EventEmitter {
      * ==========================================================
      */
 
-    async downloadMediaMessage(
-        message
-    ) {
+    async downloadMediaMessage(message) {
 
-        if (
-            !this.socket
-        ) {
+        if (!this.socket) {
 
             throw new Error(
                 'WhatsApp is not connected'
@@ -1615,12 +1367,10 @@ class LegacyClient extends EventEmitter {
             'buffer',
             {},
             {
-                logger:
-                    this.logger,
+                logger: this.logger,
 
                 reuploadRequest:
-                    this.socket
-                        .updateMediaMessage
+                    this.socket.updateMediaMessage
             }
         );
     }
@@ -1633,51 +1383,39 @@ class LegacyClient extends EventEmitter {
 
     async close() {
 
-        this.shouldReconnect =
-            false;
+        this.shouldReconnect = false;
+        this.connectionOpen = false;
 
-        this.connectionOpen =
-            false;
-
-        if (
-            this.reconnectTimer
-        ) {
+        if (this.reconnectTimer) {
 
             clearTimeout(
                 this.reconnectTimer
             );
 
-            this.reconnectTimer =
-                null;
+            this.reconnectTimer = null;
         }
 
         try {
 
-            this.socket?.end(
-                undefined
-            );
+            this.socket?.end(undefined);
 
         } catch (_) {}
 
-        this.socket =
-            null;
+        this.socket = null;
 
         try {
 
-            await this.authStorage
-                ?.close();
+            await this.authStorage?.close();
 
         } catch (error) {
 
             console.error(
                 'SCANTY MD BOT MongoDB close failed:',
-                error?.message ||
-                error
+                error?.message || error
             );
         }
 
-        this.authStorage =
-            null;
+        this.authStorage = null;
     }
 }
 
