@@ -2,15 +2,15 @@
 
 const fs = require('fs');
 const path = require('path');
-
 const { downloadMedia } = require('./plugins/media-downloader');
 
 const COMMANDS = new Map();
 const COMMAND_DIR = path.join(__dirname, 'commands');
 
-/**
- * Register commands
- */
+/* =========================================================
+ * COMMAND REGISTRATION
+ * ========================================================= */
+
 function register(command) {
     if (!command || !command.name || typeof command.execute !== 'function') {
         throw new TypeError('Each command needs a name and execute function.');
@@ -29,9 +29,6 @@ function register(command) {
     }
 }
 
-/**
- * Load command files
- */
 function loadCommands() {
     if (!fs.existsSync(COMMAND_DIR)) {
         throw new Error('Missing commands directory: ' + COMMAND_DIR);
@@ -43,21 +40,28 @@ function loadCommands() {
 
     for (const file of files) {
         const command = require(path.join(COMMAND_DIR, file));
+
         register(command);
-        console.log('[SCANTY COMMANDS] Loaded: ' + command.name);
+
+        console.log(
+            '[SCANTY COMMANDS] Loaded: ' + command.name
+        );
     }
 
-    console.log('[SCANTY COMMANDS] Ready: ' + files.length + ' command modules.');
+    console.log(
+        '[SCANTY COMMANDS] Ready: ' + files.length + ' command modules.'
+    );
 }
 
-/**
- * Unwrap WhatsApp message wrappers
- * Adapted from BWM-XMD Serializer.js
- */
+/* =========================================================
+ * MESSAGE UNWRAPPING
+ * BWM-XMD STYLE
+ * ========================================================= */
+
 function unwrapMessage(message) {
     let content = message;
 
-    while (content) {
+    while (content && typeof content === 'object') {
         const wrapper = [
             'ephemeralMessage',
             'viewOnceMessage',
@@ -66,7 +70,9 @@ function unwrapMessage(message) {
             'documentWithCaptionMessage'
         ].find(type => content[type]?.message);
 
-        if (!wrapper) break;
+        if (!wrapper) {
+            break;
+        }
 
         content = content[wrapper].message;
     }
@@ -74,32 +80,10 @@ function unwrapMessage(message) {
     return content || {};
 }
 
-/**
- * Check whether quoted media is view-once
- */
-function isViewOnce(message) {
-    if (!message || typeof message !== 'object') {
-        return false;
-    }
+/* =========================================================
+ * TEXT EXTRACTION
+ * ========================================================= */
 
-    if (
-        message.viewOnceMessage ||
-        message.viewOnceMessageV2 ||
-        message.viewOnceMessageV2Extension
-    ) {
-        return true;
-    }
-
-    if (message.ephemeralMessage?.message) {
-        return isViewOnce(message.ephemeralMessage.message);
-    }
-
-    return false;
-}
-
-/**
- * Extract message text
- */
 function extractText(message) {
     const content = unwrapMessage(message?.message);
 
@@ -107,115 +91,36 @@ function extractText(message) {
         return '';
     }
 
-    return content.conversation
-        || content.extendedTextMessage?.text
-        || content.imageMessage?.caption
-        || content.videoMessage?.caption
-        || content.documentMessage?.caption
-        || content.buttonsResponseMessage?.selectedButtonId
-        || content.listResponseMessage?.singleSelectReply?.selectedRowId
-        || content.templateButtonReplyMessage?.selectedId
-        || '';
+    return (
+        content.conversation ||
+        content.extendedTextMessage?.text ||
+        content.imageMessage?.caption ||
+        content.videoMessage?.caption ||
+        content.documentMessage?.caption ||
+        content.audioMessage?.caption ||
+        content.buttonsResponseMessage?.selectedButtonId ||
+        content.listResponseMessage?.singleSelectReply?.selectedRowId ||
+        content.templateButtonReplyMessage?.selectedId ||
+        ''
+    );
 }
 
-/**
- * BWM-style quoted-message serializer
- */
-function serializeQuoted(message, conn) {
-    const content = unwrapMessage(message?.message);
+/* =========================================================
+ * PREFIX
+ * ========================================================= */
 
-    for (const value of Object.values(content)) {
-        const context = value?.contextInfo;
-        const quotedContent = context?.quotedMessage;
-
-        if (!quotedContent) continue;
-
-        const viewOnce = isViewOnce(quotedContent);
-        const quotedMessage = unwrapMessage(quotedContent);
-
-        const mtype = Object.keys(quotedMessage).find(type =>
-            type.endsWith('Message') || type === 'conversation'
-        );
-
-        if (!mtype) return null;
-
-        const mediaTypes = {
-            imageMessage: 'image',
-            videoMessage: 'video',
-            audioMessage: 'audio',
-            documentMessage: 'document',
-            stickerMessage: 'sticker'
-        };
-
-        const mediaType = mediaTypes[mtype] || null;
-
-        const participant = context.participant || null;
-        const stanzaId = context.stanzaId || null;
-
-        const quoted = {
-            type: viewOnce ? 'view_once' : 'normal',
-            stanzaId,
-            participant,
-            message: quotedMessage,
-            mtype,
-            key: {
-                id: stanzaId,
-                remoteJid: message.key.remoteJid,
-                participant,
-                fromMe: false
-            }
-        };
-
-        quoted.text =
-            quotedMessage[mtype]?.text ||
-            quotedMessage[mtype]?.description ||
-            quotedMessage[mtype]?.caption ||
-            quotedMessage[mtype] ||
-            '';
-
-        /**
-         * Download quoted media
-         * Uses SCANTY's shared downloader.
-         */
-        quoted.download = async () => {
-            if (!mediaType) {
-                throw new Error('Quoted message does not contain downloadable media.');
-            }
-
-            const node = quotedMessage[mtype];
-
-            if (!node || typeof node !== 'object') {
-                throw new Error('Quoted media content is missing.');
-            }
-
-            const buffer = await downloadMedia(
-                conn,
-                {
-                    key: quoted.key,
-                    message: quotedMessage
-                },
-                node,
-                mediaType
-            );
-
-            return buffer;
-        };
-
-        return quoted;
-    }
-
-    return null;
-}
-
-/**
- * Find command prefix
- */
 function findPrefix(body, configuredPattern) {
     try {
-        const expression = new RegExp(configuredPattern || '^[.!;]');
-        const match = String(body).trim().match(expression);
+        const expression = new RegExp(
+            configuredPattern || '^[.!;]'
+        );
+
+        const match = String(body)
+            .trim()
+            .match(expression);
 
         return match ? match[0] : null;
+
     } catch (error) {
         console.error(
             '[SCANTY COMMANDS] Invalid HANDLERS pattern:',
@@ -226,9 +131,10 @@ function findPrefix(body, configuredPattern) {
     }
 }
 
-/**
- * Normalize phone number
- */
+/* =========================================================
+ * JID HELPERS
+ * ========================================================= */
+
 function normalizeNumber(jid) {
     return String(jid || '')
         .split('@')[0]
@@ -236,22 +142,18 @@ function normalizeNumber(jid) {
         .replace(/\D/g, '');
 }
 
-/**
- * Get message sender
- */
 function getSenderJid(message) {
     if (message.key?.fromMe) {
         return message.key.remoteJid;
     }
 
-    return message.key?.participant
-        || message.key?.remoteJid
-        || '';
+    return (
+        message.key?.participant ||
+        message.key?.remoteJid ||
+        ''
+    );
 }
 
-/**
- * Check sudo permission
- */
 function isSudo(senderJid, config) {
     if (!config.SUDO) {
         return false;
@@ -262,57 +164,236 @@ function isSudo(senderJid, config) {
         .map(normalizeNumber)
         .filter(Boolean);
 
-    return allowed.includes(normalizeNumber(senderJid));
+    return allowed.includes(
+        normalizeNumber(senderJid)
+    );
 }
 
-/**
- * Build command context
- */
+/* =========================================================
+ * MEDIA TYPE
+ * ========================================================= */
+
+function getMediaType(message) {
+    const content = unwrapMessage(message);
+
+    const mediaTypes = {
+        imageMessage: 'image',
+        videoMessage: 'video',
+        audioMessage: 'audio',
+        documentMessage: 'document',
+        stickerMessage: 'sticker'
+    };
+
+    for (const [messageType, type] of Object.entries(mediaTypes)) {
+        if (content[messageType]) {
+            return {
+                type,
+                messageType,
+                node: content[messageType]
+            };
+        }
+    }
+
+    return null;
+}
+
+/* =========================================================
+ * QUOTED MESSAGE EXTRACTION
+ * BWM-XMD STYLE
+ * ========================================================= */
+
+function getContextInfo(message) {
+    const content = unwrapMessage(message);
+
+    for (const value of Object.values(content)) {
+        if (
+            value &&
+            typeof value === 'object' &&
+            value.contextInfo?.quotedMessage
+        ) {
+            return value.contextInfo;
+        }
+    }
+
+    return null;
+}
+
+/* =========================================================
+ * SERIALIZE QUOTED MESSAGE
+ * ========================================================= */
+
+function serializeQuoted(message, conn) {
+    const contextInfo = getContextInfo(message);
+
+    if (!contextInfo?.quotedMessage) {
+        return null;
+    }
+
+    const rawQuotedMessage = contextInfo.quotedMessage;
+    const quotedMessage = unwrapMessage(rawQuotedMessage);
+
+    const media = getMediaType(quotedMessage);
+
+    let type = 'normal';
+
+    if (
+        rawQuotedMessage?.viewOnceMessage ||
+        rawQuotedMessage?.viewOnceMessageV2 ||
+        rawQuotedMessage?.viewOnceMessageV2Extension
+    ) {
+        type = 'view_once';
+    }
+
+    const stanzaId = contextInfo.stanzaId;
+
+    const participant =
+        contextInfo.participant ||
+        contextInfo.remoteJid ||
+        message.key?.participant ||
+        message.key?.remoteJid ||
+        null;
+
+    const remoteJid =
+        message.key?.remoteJid ||
+        contextInfo.remoteJid ||
+        participant ||
+        null;
+
+    const quoted = {
+        type,
+        stanzaId,
+        participant,
+        remoteJid,
+
+        message: quotedMessage,
+
+        mtype: media?.messageType || (
+            Object.keys(quotedMessage)[0] || ''
+        ),
+
+        key: {
+            remoteJid,
+            id: stanzaId,
+            participant,
+            fromMe: false
+        },
+
+        text:
+            quotedMessage.conversation ||
+            quotedMessage.extendedTextMessage?.text ||
+            quotedMessage.imageMessage?.caption ||
+            quotedMessage.videoMessage?.caption ||
+            quotedMessage.documentMessage?.caption ||
+            quotedMessage.audioMessage?.caption ||
+            '',
+
+        download: async () => {
+            if (!media) {
+                throw new Error(
+                    'Quoted message does not contain downloadable media'
+                );
+            }
+
+            console.log(
+                '[QUOTED] Downloading quoted media:',
+                media.type
+            );
+
+            return downloadMedia(
+                conn,
+                {
+                    key: {
+                        remoteJid,
+                        id: stanzaId,
+                        participant,
+                        fromMe: false
+                    },
+                    message: quotedMessage
+                },
+                media.node,
+                media.type
+            );
+        }
+    };
+
+    return quoted;
+}
+
+/* =========================================================
+ * COMMAND CONTEXT
+ * ========================================================= */
+
 function makeContext(conn, message, config, parsed) {
     const chatId = message.key.remoteJid;
-    const senderJid = getSenderJid(message);
-    const isGroup = chatId.endsWith('@g.us');
 
-    const isOwner = Boolean(message.key.fromMe)
-        || isSudo(senderJid, config)
-        || (
-            Boolean(conn.user?.jid)
-            && normalizeNumber(senderJid) === normalizeNumber(conn.user.jid)
+    const senderJid = getSenderJid(message);
+
+    const isGroup =
+        String(chatId || '').endsWith('@g.us');
+
+    const isOwner =
+        Boolean(message.key.fromMe) ||
+        isSudo(senderJid, config) ||
+        (
+            Boolean(conn.user?.jid) &&
+            normalizeNumber(senderJid) ===
+            normalizeNumber(conn.user.jid)
         );
 
-    /**
-     * BWM-style quoted message
+    /*
+     * IMPORTANT:
+     * This is the BWM-style quoted-message bridge.
      */
-    const quoted = serializeQuoted(message, conn);
+    const quoted = serializeQuoted(
+        message.message,
+        conn
+    );
 
+    /*
+     * Make it available directly on the original
+     * message object as well.
+     *
+     * .save uses message.quoted
+     * .vv receives quoted from the context
+     */
     message.quoted = quoted;
 
     return {
         conn,
         message,
         quoted,
+
         config,
+
         chatId,
         senderJid,
+
         isGroup,
         isOwner,
+
         command: parsed.command,
         args: parsed.args,
         text: parsed.args.join(' '),
         prefix: parsed.prefix,
+
         commands: COMMANDS,
 
         reply: text => conn.sendMessage(
             chatId,
-            { text: String(text) },
-            { quoted: message }
+            {
+                text: String(text)
+            },
+            {
+                quoted: message
+            }
         )
     };
 }
 
-/**
- * Check command permissions
- */
+/* =========================================================
+ * PERMISSION CHECK
+ * ========================================================= */
+
 function isAllowed(command, context) {
     const mode = String(
         context.config.WORKTYPE || 'public'
@@ -322,35 +403,55 @@ function isAllowed(command, context) {
         return false;
     }
 
-    if (mode === 'private' && !context.isOwner) {
+    if (
+        mode === 'private' &&
+        !context.isOwner
+    ) {
         return false;
     }
 
-    if (command.groupOnly && !context.isGroup) {
+    if (
+        command.groupOnly &&
+        !context.isGroup
+    ) {
         return false;
     }
 
-    if (command.privateOnly && context.isGroup) {
+    if (
+        command.privateOnly &&
+        context.isGroup
+    ) {
         return false;
     }
 
     return true;
 }
 
-/**
- * Load all commands
- */
+/* =========================================================
+ * LOAD COMMANDS
+ * ========================================================= */
+
 loadCommands();
 
-/**
- * Main message handler
- */
+/* =========================================================
+ * MESSAGE HANDLER
+ * ========================================================= */
+
 async function handleMessage(conn, message, config) {
-    if (!message?.key?.remoteJid || !message.message) {
+    if (
+        !message?.key?.remoteJid ||
+        !message.message
+    ) {
         return false;
     }
 
-    if (message.key.remoteJid === 'status@broadcast') {
+    /*
+     * Never process WhatsApp status messages
+     * as commands.
+     */
+    if (
+        message.key.remoteJid === 'status@broadcast'
+    ) {
         return false;
     }
 
@@ -360,29 +461,44 @@ async function handleMessage(conn, message, config) {
         return false;
     }
 
-    const prefix = findPrefix(body, config.HANDLERS);
+    const prefix = findPrefix(
+        body,
+        config.HANDLERS
+    );
 
     if (!prefix) {
         return false;
     }
 
-    const input = body.trim().slice(prefix.length).trim();
+    const input = body
+        .trim()
+        .slice(prefix.length)
+        .trim();
 
     if (!input) {
         return false;
     }
 
     const parts = input.split(/\s+/);
-    const name = parts.shift().toLowerCase();
+
+    const name = parts
+        .shift()
+        .toLowerCase();
+
     const command = COMMANDS.get(name);
 
-    const context = makeContext(conn, message, config, {
-        command: name,
-        args: parts,
-        prefix
-    });
+    const context = makeContext(
+        conn,
+        message,
+        config,
+        {
+            command: name,
+            args: parts,
+            prefix
+        }
+    );
 
-    /**
+    /*
      * Allow original Mizuki commands
      * to handle unregistered commands.
      */
@@ -397,8 +513,9 @@ async function handleMessage(conn, message, config) {
 
     if (!isAllowed(command, context)) {
         if (
-            String(config.WORKTYPE || 'public').toLowerCase()
-            !== 'private'
+            String(
+                config.WORKTYPE || 'public'
+            ).toLowerCase() !== 'private'
         ) {
             await context.reply(
                 '⚠️ You do not have permission to use this command.'
@@ -425,6 +542,17 @@ async function handleMessage(conn, message, config) {
             context.chatId
         );
 
+        if (context.quoted) {
+            console.log(
+                '[SCANTY QUOTED] Found quoted message:',
+                context.quoted.mtype,
+                'type:',
+                context.quoted.type,
+                'id:',
+                context.quoted.stanzaId
+            );
+        }
+
         await command.execute(context);
 
     } catch (error) {
@@ -448,6 +576,10 @@ async function handleMessage(conn, message, config) {
 
     return true;
 }
+
+/* =========================================================
+ * EXPORTS
+ * ========================================================= */
 
 module.exports = {
     handleMessage,
