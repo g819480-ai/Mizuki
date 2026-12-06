@@ -3,29 +3,54 @@
 
 const { MongoClient } = require('mongodb');
 
+const DEFAULT_DB_NAME = 'SCANTY_MD';
+const DEFAULT_SESSION_ID = 'scanty-md-bot-v2';
+const LEGACY_DB_NAME = 'scanty_md_bot';
+const LEGACY_SESSION_ID = 'scanty-md-bot';
+
 /*
  * SCANTY MD BOT
  * MongoDB authentication storage for Baileys v7.
  * Existing MongoDB collections and session IDs are preserved.
  */
 
-async function useMongoDBAuthState() {
+async function useMongoDBAuthState(options = {}) {
     const {
         initAuthCreds,
         BufferJSON,
         proto
     } = await import('@whiskeysockets/baileys');
 
-    const uri = process.env.MONGO_URI;
+    const env = options.env || process.env;
+    const MongoClientClass = options.MongoClient || MongoClient;
+    const uri = env.MONGO_URI;
 
     if (!uri) {
         throw new Error('MONGO_URI is missing from environment variables');
     }
 
-    const dbName = process.env.MONGO_DB_NAME || 'scanty_md_bot';
-    const sessionId = process.env.MONGO_SESSION_ID || 'scanty-md-bot';
+    const configuredDbName = env.MONGO_DB_NAME || DEFAULT_DB_NAME;
+    const configuredSessionId = env.MONGO_SESSION_ID || DEFAULT_SESSION_ID;
+    const candidates = [{
+        dbName: configuredDbName,
+        sessionId: configuredSessionId,
+        isLegacy: false
+    }];
 
-    const client = new MongoClient(uri, {
+    // Only fall back for the canonical defaults. Explicit custom overrides stay authoritative.
+    if (
+        configuredDbName === DEFAULT_DB_NAME &&
+        configuredSessionId === DEFAULT_SESSION_ID &&
+        (LEGACY_DB_NAME !== configuredDbName || LEGACY_SESSION_ID !== configuredSessionId)
+    ) {
+        candidates.push({
+            dbName: LEGACY_DB_NAME,
+            sessionId: LEGACY_SESSION_ID,
+            isLegacy: true
+        });
+    }
+
+    const client = new MongoClientClass(uri, {
         maxPoolSize: 10,
         minPoolSize: 1,
         retryWrites: true,
@@ -35,9 +60,60 @@ async function useMongoDBAuthState() {
     await client.connect();
 
     try {
-        const db = client.db(dbName);
-        const authCollection = db.collection('whatsapp_auth');
-        const keysCollection = db.collection('whatsapp_auth_keys');
+        const serialize = value =>
+            JSON.stringify(value, BufferJSON.replacer);
+
+        const deserialize = value => typeof value === 'string'
+            ? JSON.parse(value, BufferJSON.reviver)
+            : value;
+
+        let selected = null;
+
+        for (const candidate of candidates) {
+            const candidateDb = client.db(candidate.dbName);
+            const candidateAuth = candidateDb.collection('whatsapp_auth');
+            const candidateKeys = candidateDb.collection('whatsapp_auth_keys');
+            const savedAuth = await candidateAuth.findOne({
+                _id: candidate.sessionId
+            });
+
+            let candidateCreds = null;
+            if (savedAuth?.creds != null) {
+                try {
+                    candidateCreds = deserialize(savedAuth.creds);
+                } catch (_) {
+                    // Treat an unreadable credential document as unavailable; keep it untouched.
+                }
+            }
+
+            if (
+                !candidateCreds ||
+                typeof candidateCreds !== 'object' ||
+                candidateCreds.registered !== true
+            ) {
+                continue;
+            }
+
+            selected = {
+                ...candidate,
+                db: candidateDb,
+                authCollection: candidateAuth,
+                keysCollection: candidateKeys,
+                creds: candidateCreds
+            };
+            break;
+        }
+
+        const activeStore = selected || {
+            ...candidates[0],
+            db: client.db(candidates[0].dbName)
+        };
+        const dbName = activeStore.dbName;
+        const sessionId = activeStore.sessionId;
+        const db = activeStore.db;
+        const authCollection = activeStore.authCollection || db.collection('whatsapp_auth');
+        const keysCollection = activeStore.keysCollection || db.collection('whatsapp_auth_keys');
+        const creds = selected?.creds || initAuthCreds();
 
         await keysCollection.createIndex(
             { sessionId: 1, type: 1, keyId: 1 },
@@ -48,20 +124,6 @@ async function useMongoDBAuthState() {
             sessionId: 1,
             type: 1
         });
-
-        const serialize = value =>
-            JSON.stringify(value, BufferJSON.replacer);
-
-        const deserialize = value =>
-            JSON.parse(value, BufferJSON.reviver);
-
-        const savedAuth = await authCollection.findOne({
-            _id: sessionId
-        });
-
-        const creds = savedAuth?.creds
-            ? deserialize(savedAuth.creds)
-            : initAuthCreds();
 
         let writeQueue = Promise.resolve();
 
@@ -207,13 +269,15 @@ async function useMongoDBAuthState() {
             });
         };
 
-        if (!savedAuth) {
+        if (!selected) {
             await authCollection.updateOne(
                 { _id: sessionId },
                 {
                     $set: {
                         creds: serialize(creds),
-                        updatedAt: new Date(),
+                        updatedAt: new Date()
+                    },
+                    $setOnInsert: {
                         createdAt: new Date()
                     }
                 },
@@ -226,7 +290,10 @@ async function useMongoDBAuthState() {
         console.log('MongoDB WhatsApp authentication storage ready');
         console.log('MongoDB database:', dbName);
         console.log('MongoDB session:', sessionId);
-        console.log('MongoDB existing credentials:', savedAuth ? 'YES' : 'NO');
+        console.log('MongoDB existing credentials:', selected ? 'YES' : 'NO');
+        if (selected?.isLegacy) {
+            console.log('MongoDB legacy authentication session restored without copying or replacing records');
+        }
 
         return {
             state: {
@@ -235,6 +302,13 @@ async function useMongoDBAuthState() {
             },
 
             saveCreds,
+
+            restoreSource: {
+                databaseName: dbName,
+                sessionId,
+                legacyFallback: Boolean(selected?.isLegacy),
+                restored: Boolean(selected)
+            },
 
             close: async () => {
                 await writeQueue;

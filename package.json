@@ -5,7 +5,8 @@
   "description": "SCANTY MD BOT - WhatsApp userbot",
   "main": "bot.js",
   "scripts": {
-    "start": "node bot.js"
+    "start": "node bot.js",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": "20.x"
