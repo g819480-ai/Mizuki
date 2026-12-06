@@ -13,6 +13,11 @@
       "description": "MongoDB Atlas connection URI",
       "required": true
     },
+    "MONGO_DB_NAME": {
+      "description": "MongoDB database used for WhatsApp authentication",
+      "required": true,
+      "value": "SCANTY_MD"
+    },
     "MONGO_SESSION_ID": {
       "description": "MongoDB WhatsApp authentication session ID",
       "required": true,
