@@ -3,12 +3,6 @@
 
 const { MongoClient } = require('mongodb');
 
-/*
- * SCANTY MD BOT
- * MongoDB authentication storage for Baileys v7.
- * Existing MongoDB collections and session IDs are preserved.
- */
-
 async function useMongoDBAuthState() {
     const {
         initAuthCreds,
@@ -22,8 +16,16 @@ async function useMongoDBAuthState() {
         throw new Error('MONGO_URI is missing from environment variables');
     }
 
+    const sessionId = process.env.MONGO_SESSION_ID;
+
+    if (
+        typeof sessionId !== 'string' ||
+        !/^SCANTY-MD~[A-Za-z0-9_-]{40,}$/.test(sessionId)
+    ) {
+        throw new Error('A valid SCANTY MD Session ID is required.');
+    }
+
     const dbName = process.env.MONGO_DB_NAME || 'scanty_md_bot';
-    const sessionId = process.env.MONGO_SESSION_ID || 'scanty-md-bot';
 
     const client = new MongoClient(uri, {
         maxPoolSize: 10,
@@ -59,9 +61,13 @@ async function useMongoDBAuthState() {
             _id: sessionId
         });
 
-        const creds = savedAuth?.creds
-            ? deserialize(savedAuth.creds)
-            : initAuthCreds();
+        if (!savedAuth?.creds) {
+            throw new Error(
+                'No WhatsApp credentials found for this Session ID. Please pair your account first.'
+            );
+        }
+
+        const creds = deserialize(savedAuth.creds);
 
         let writeQueue = Promise.resolve();
 
@@ -70,7 +76,7 @@ async function useMongoDBAuthState() {
 
             writeQueue = currentWrite.catch(error => {
                 console.error(
-                    'MongoDB auth write failed:',
+                    '[SCANTY MONGO AUTH WRITE]',
                     error?.message || error
                 );
             });
@@ -93,11 +99,6 @@ async function useMongoDBAuthState() {
                 const stored = new Map(
                     documents.map(doc => [doc.keyId, doc.value])
                 );
-                if (['session', 'lid-mapping', 'device-list', 'tctoken'].includes(type)) {
-    console.log(
-        `[MONGO AUTH READ] ${type}: requested=${ids.length}, found=${stored.size}, missing=${ids.length - stored.size}`
-    );
-}
 
                 const result = {};
 
@@ -116,132 +117,83 @@ async function useMongoDBAuthState() {
                 return result;
             },
 
-            set: async data => {
-                return queueWrite(async () => {
-                    const operations = [];
-                   console.log(
-    '[MONGO AUTH WRITE]',
-    Object.entries(data || {})
-        .map(([category, values]) =>
-            `${category}:${Object.keys(values || {}).length}`
-        )
-        .join(', ')
-);
-                    for (const category of Object.keys(data || {})) {
-                        const categoryData = data[category];
+            set: async data => queueWrite(async () => {
+                const operations = [];
 
-                        if (!categoryData || typeof categoryData !== 'object') {
-                            continue;
-                        }
-
-                        for (const id of Object.keys(categoryData)) {
-                            const value = categoryData[id];
-
-                            if (value) {
-                                operations.push({
-                                    updateOne: {
-                                        filter: {
-                                            sessionId,
-                                            type: category,
-                                            keyId: id
+                for (const [type, values] of Object.entries(data || {})) {
+                    for (const [keyId, value] of Object.entries(values || {})) {
+                        if (value) {
+                            operations.push({
+                                updateOne: {
+                                    filter: {
+                                        sessionId,
+                                        type,
+                                        keyId
+                                    },
+                                    update: {
+                                        $set: {
+                                            value: serialize(value),
+                                            updatedAt: new Date()
                                         },
-                                        update: {
-                                            $set: {
-                                                value: serialize(value),
-                                                updatedAt: new Date()
-                                            },
-                                            $setOnInsert: {
-                                                sessionId,
-                                                type: category,
-                                                keyId: id,
-                                                createdAt: new Date()
-                                            }
-                                        },
-                                        upsert: true
-                                    }
-                                });
-                            } else {
-                                operations.push({
-                                    deleteOne: {
-                                        filter: {
+                                        $setOnInsert: {
                                             sessionId,
-                                            type: category,
-                                            keyId: id
+                                            type,
+                                            keyId,
+                                            createdAt: new Date()
                                         }
+                                    },
+                                    upsert: true
+                                }
+                            });
+                        } else {
+                            operations.push({
+                                deleteOne: {
+                                    filter: {
+                                        sessionId,
+                                        type,
+                                        keyId
                                     }
-                                });
-                            }
+                                }
+                            });
                         }
                     }
+                }
 
-                    if (operations.length === 0) return;
-
-                    await keysCollection.bulkWrite(operations, {
-                        ordered: true
-                    });
-
-                    console.log(
-                        `MongoDB auth keys saved: ${operations.length}`
+                if (operations.length) {
+                    await keysCollection.bulkWrite(
+                        operations,
+                        { ordered: true }
                     );
-                });
-            }
+                }
+            })
         };
 
-        const saveCreds = async () => {
-            return queueWrite(async () => {
-                await authCollection.updateOne(
-                    { _id: sessionId },
-                    {
-                        $set: {
-                            creds: serialize(creds),
-                            updatedAt: new Date()
-                        },
-                        $setOnInsert: {
-                            createdAt: new Date()
-                        }
-                    },
-                    { upsert: true }
-                );
-
-                console.log('MongoDB WhatsApp credentials saved');
-            });
-        };
-
-        if (!savedAuth) {
+        const saveCreds = async () => queueWrite(async () => {
             await authCollection.updateOne(
                 { _id: sessionId },
                 {
                     $set: {
                         creds: serialize(creds),
-                        updatedAt: new Date(),
-                        createdAt: new Date()
+                        updatedAt: new Date()
                     }
-                },
-                { upsert: true }
+                }
             );
+        });
 
-            console.log('MongoDB initial WhatsApp credentials created');
-        }
-
-        console.log('MongoDB WhatsApp authentication storage ready');
-        console.log('MongoDB database:', dbName);
-        console.log('MongoDB session:', sessionId);
-        console.log('MongoDB existing credentials:', savedAuth ? 'YES' : 'NO');
+        console.log('[SCANTY MD] User session loaded successfully');
 
         return {
             state: {
                 creds,
                 keys
             },
-
             saveCreds,
-
             close: async () => {
                 await writeQueue;
                 await client.close();
-                console.log('MongoDB WhatsApp authentication storage closed');
             }
         };
+
     } catch (error) {
         await client.close();
         throw error;
