@@ -21,7 +21,7 @@ const confessions = [
 
 module.exports = {
     name: 'confess',
-    alias: ['confession'],
+    aliases: ['confession'],
     description: 'Get a random confession',
 
     async execute({ reply }) {

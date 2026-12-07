@@ -8,11 +8,32 @@ module.exports = {
 
     async execute({ reply, prefix }) {
         const menu =
-`╭━━〔 ✦ SCANTY MD BOT ✦ 〕━━╮
+`╭━━━〔 ✨ SCANTY MD BOT – SYSTEM UPGRADE ✨ 〕━━━╮
 
-        🤖 *WELCOME TO SCANTY*
+🚀 WELCOME TO THE NEW SCANTY MD BOT!
 
-   Your smart WhatsApp assistant
+A new chapter begins! SCANTY MD BOT has received a major upgrade, delivering a more refined, powerful and reliable WhatsApp bot experience.
+
+🔥 WHAT’S NEW?
+
+◆ Improved performance and stability
+◆ Enhanced command functionality
+◆ Refined user experience
+◆ Updated features and optimizations
+◆ Better overall system reliability
+
+━━━━━━━━━━━━━━━━━━━━
+
+💎 SCANTY MD BOT
+MORE POWER. MORE FEATURES. BETTER EXPERIENCE.
+
+Thank you for choosing SCANTY MD BOT and being part of our growing community.
+
+👨‍💻 Developed & Maintained by the SCANTY MD BOT Team
+
+╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━〔 AVAILABLE COMMANDS 〕━━╮
 
 ━━━━━━━━━━━━━━━━━━━━
 
@@ -30,10 +51,10 @@ module.exports = {
 ┌─「 🎨 MEDIA TOOLS 」
 │
 ├─ ✧ ${prefix}save
-│   └ Save quoted media to your DM
-│
+│   └ Resend quoted media as a normal message
+
 └─ ✧ ${prefix}vv
-    └ Save view-once media to your DM
+    └ Resend quoted media as a view-once message
 
 ┌─「 📚 GENERAL 」
 │

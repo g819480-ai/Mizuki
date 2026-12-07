@@ -211,7 +211,7 @@ async function getMessageForRetry(key) {
         const message = messageRetryStore.get(storeKey);
 
         if (message) {
-            console.log(`[SCANTY RETRY] Message found: ${storeKey}`);
+            console.log('[SCANTY RETRY] Message found in retry store.');
             return message;
         }
     }
@@ -220,22 +220,13 @@ async function getMessageForRetry(key) {
     for (const [storeKey, message] of messageRetryStore) {
         if (storeKey.endsWith(`:${id}`)) {
             console.log(
-                `[SCANTY RETRY] Message found by ID alias: ${storeKey}`
+                '[SCANTY RETRY] Message found by ID alias.'
             );
             return message;
         }
     }
 
-    console.warn(
-        '[SCANTY RETRY] Message not found:',
-        JSON.stringify({
-            id: key.id,
-            remoteJid: key.remoteJid,
-            participant: key.participant,
-            participantPn: key.participantPn,
-            fromMe: key.fromMe
-        })
-    );
+    console.warn('[SCANTY RETRY] Message not found in retry store.');
 
     return undefined;
 }
@@ -427,8 +418,7 @@ class LegacyClient extends EventEmitter {
 
                     console.warn(
                         '[SCANTY] Could not fetch latest Baileys version:',
-                        error?.message ||
-                        error
+                        error?.name || 'Error'
                     );
                 }
 
@@ -549,6 +539,10 @@ class LegacyClient extends EventEmitter {
                     'creds.update',
                     async () => {
 
+                        if (this.socket !== socket) {
+                            return;
+                        }
+
                         try {
 
                             await this
@@ -559,8 +553,7 @@ class LegacyClient extends EventEmitter {
 
                             console.error(
                                 'SCANTY MD BOT MongoDB auth save failed:',
-                                error?.message ||
-                                error
+                                error?.name || 'Error'
                             );
                         }
                     }
@@ -667,10 +660,6 @@ class LegacyClient extends EventEmitter {
                             );
 
                             console.log(
-                                `WhatsApp JID: ${this.user.jid || 'unknown'}`
-                            );
-
-                            console.log(
                                 `Baileys version: ${this.version.join('.')}`
                             );
 
@@ -711,8 +700,8 @@ class LegacyClient extends EventEmitter {
 
                             console.error(
                                 'SCANTY MD BOT WhatsApp connection closed:',
-                                error?.message ||
-                                'Connection closed'
+                                error?.name ||
+                                'ConnectionError'
                             );
 
                             console.error(
@@ -773,6 +762,10 @@ class LegacyClient extends EventEmitter {
                     'messages.update',
                     updates => {
 
+                        if (this.socket !== socket) {
+                            return;
+                        }
+
                         if (
                             !Array.isArray(
                                 updates
@@ -804,9 +797,7 @@ class LegacyClient extends EventEmitter {
                                 );
 
                                 console.log(
-                                    '[SCANTY ANTI-DELETE] Deletion event received:',
-                                    item.key?.id ||
-                                    'Unknown message'
+                                    '[SCANTY ANTI-DELETE] Deletion event received.'
                                 );
                             }
                         }
@@ -823,6 +814,10 @@ class LegacyClient extends EventEmitter {
                 socket.ev.on(
                     'messages.upsert',
                     event => {
+
+                        if (this.socket !== socket) {
+                            return;
+                        }
 
                         if (
                             !event ||
@@ -896,8 +891,6 @@ class LegacyClient extends EventEmitter {
                                 '[SCANTY INCOMING]',
                                 'fromMe:',
                                 Boolean(validMessage.key?.fromMe),
-                                'chat:',
-                                validMessage.key?.remoteJid || 'unknown',
                                 'type:',
                                 messageType
                             );
@@ -980,7 +973,7 @@ class LegacyClient extends EventEmitter {
 
                         console.error(
                             'SCANTY MD BOT reconnect failed:',
-                            error?.message || error
+                            error?.name || 'Error'
                         );
 
                         this.scheduleReconnect();
@@ -1045,26 +1038,34 @@ class LegacyClient extends EventEmitter {
 
         try {
 
-            await Promise.race([
+            let openTimeout;
 
-                socket.waitForSocketOpen(),
+            try {
+                await Promise.race([
 
-                new Promise((_, reject) => {
+                    socket.waitForSocketOpen(),
 
-                    setTimeout(
-                        () => {
+                    new Promise((_, reject) => {
 
-                            reject(
-                                new Error(
-                                    'WhatsApp connection timed out. Wait for a fresh QR code and try again.'
-                                )
-                            );
+                        openTimeout = setTimeout(
+                            () => {
 
-                        },
-                        20000
-                    );
-                })
-            ]);
+                                reject(
+                                    new Error(
+                                        'WhatsApp connection timed out. Wait for a fresh QR code and try again.'
+                                    )
+                                );
+
+                            },
+                            20000
+                        );
+                    })
+                ]);
+            } finally {
+                if (openTimeout) {
+                    clearTimeout(openTimeout);
+                }
+            }
 
             if (socket !== this.socket) {
 
@@ -1105,7 +1106,7 @@ class LegacyClient extends EventEmitter {
 
             console.error(
                 'SCANTY MD BOT pairing code generation error:',
-                error?.message || error
+                error?.name || 'Error'
             );
 
             throw error;
@@ -1411,7 +1412,7 @@ class LegacyClient extends EventEmitter {
 
             console.error(
                 'SCANTY MD BOT MongoDB close failed:',
-                error?.message || error
+                error?.name || 'Error'
             );
         }
 

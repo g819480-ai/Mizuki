@@ -16,7 +16,16 @@ function register(command) {
         throw new TypeError('Each command needs a name and execute function.');
     }
 
-    const names = [command.name, ...(command.aliases || [])]
+    const aliases = [
+        ...(Array.isArray(command.aliases)
+            ? command.aliases
+            : command.aliases ? [command.aliases] : []),
+        ...(Array.isArray(command.alias)
+            ? command.alias
+            : command.alias ? [command.alias] : [])
+    ];
+
+    const names = [command.name, ...aliases]
         .map(name => String(name).toLowerCase().trim())
         .filter(Boolean);
 
@@ -503,43 +512,38 @@ async function handleMessage(conn, message, config) {
      * to handle unregistered commands.
      */
     if (!command) {
-        console.log(
-            '[SCANTY COMMANDS] Passing to Mizuki:',
-            prefix + name
-        );
-
         return false;
-    }
-
-    if (!isAllowed(command, context)) {
-        if (
-            String(
-                config.WORKTYPE || 'public'
-            ).toLowerCase() !== 'private'
-        ) {
-            await context.reply(
-                '⚠️ You do not have permission to use this command.'
-            );
-        }
-
-        console.log(
-            '[SCANTY COMMANDS] Permission denied:',
-            name,
-            'from',
-            context.senderJid
-        );
-
-        return true;
     }
 
     try {
         console.log(
-            '[SCANTY COMMANDS] Running',
-            prefix + name,
-            'from',
-            context.senderJid,
-            'in',
-            context.chatId
+            '[SCANTY COMMANDS] Received:',
+            command.name,
+            context.isGroup ? '(group)' : '(private)'
+        );
+
+        if (!isAllowed(command, context)) {
+            if (
+                String(
+                    config.WORKTYPE || 'public'
+                ).toLowerCase() !== 'private'
+            ) {
+                await context.reply(
+                    '⚠️ You do not have permission to use this command.'
+                );
+            }
+
+            console.log(
+                '[SCANTY COMMANDS] Permission denied:',
+                command.name
+            );
+
+            return true;
+        }
+
+        console.log(
+            '[SCANTY COMMANDS] Starting:',
+            command.name
         );
 
         if (context.quoted) {
@@ -547,19 +551,22 @@ async function handleMessage(conn, message, config) {
                 '[SCANTY QUOTED] Found quoted message:',
                 context.quoted.mtype,
                 'type:',
-                context.quoted.type,
-                'id:',
-                context.quoted.stanzaId
+                context.quoted.type
             );
         }
 
         await command.execute(context);
 
+        console.log(
+            '[SCANTY COMMANDS] Completed:',
+            command.name
+        );
+
     } catch (error) {
         console.error(
             '[SCANTY COMMANDS] Command failed:',
-            name,
-            error?.stack || error
+            command.name,
+            error?.name || 'Error'
         );
 
         try {
@@ -569,7 +576,7 @@ async function handleMessage(conn, message, config) {
         } catch (replyError) {
             console.error(
                 '[SCANTY COMMANDS] Reply failed:',
-                replyError?.message || replyError
+                replyError?.name || 'Error'
             );
         }
     }

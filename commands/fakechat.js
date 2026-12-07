@@ -26,7 +26,7 @@ const conversations = [
 
 module.exports = {
     name: 'fakechat',
-    alias: ['chatfake'],
+    aliases: ['chatfake'],
     description: 'Generate a random fake chat',
 
     async execute({ reply }) {

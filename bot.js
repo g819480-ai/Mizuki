@@ -103,7 +103,7 @@ Thank you for using SCANTY MD BOT! ❤️`
     } catch (error) {
         console.error(
             'Connection welcome message failed:',
-            error.message
+            error?.name || 'Error'
         );
     }
 });
@@ -124,7 +124,7 @@ conn.on('status', async (statusMessage) => {
     } catch (error) {
         console.error(
             '[STATUS CACHE ERROR]',
-            error?.message || error
+            error?.name || 'Error'
         );
     }
     if (processedStatuses.has(key.id)) return;
@@ -142,14 +142,22 @@ conn.on('status', async (statusMessage) => {
     } catch (error) {
         console.error(
             '❌ Status view failed:',
-            error?.message || error
+            error?.name || 'Error'
         );
     }
 });
 
     var biography_var = config.AUTOBİO;
+    let autobioUpdateInProgress = false;
     setInterval(async () => { 
-        if (biography_var == 'true') {
+        if (
+            biography_var == 'true' &&
+            conn.connectionOpen &&
+            conn.user?.jid &&
+            !autobioUpdateInProgress
+        ) {
+            autobioUpdateInProgress = true;
+            try {
                 if (conn.user.jid.startsWith('90')) { // Turkey
                 var ov_time = new Date().toLocaleString('LK', { timeZone: 'Europe/Istanbul' }).split(' ')[1]
                 const get_localized_date = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
@@ -276,6 +284,14 @@ conn.on('status', async (statusMessage) => {
                 const biography = '📅 ' + utch + '\n⌚ ' + ov_time +'\n\n👸 Mizuki'
                 await conn.setStatus(biography)
             }
+            } catch (error) {
+                console.error(
+                    '[SCANTY AUTOBIO] Status update failed:',
+                    error?.name || 'Error'
+                );
+            } finally {
+                autobioUpdateInProgress = false;
+            }
         }
     }, 7890);
 
@@ -283,13 +299,21 @@ conn.on('status', async (statusMessage) => {
 
 
     conn.on('chat-update', async m => {
+        try {
         if (!m.hasNewMessage) return;
         if (!m.messages && !m.count) return;
         let msg = m.messages.all()[0];
         if (msg.key && msg.key.remoteJid == 'status@broadcast') return;
 
         if (config.NO_ONLINE) {
-            await conn.updatePresence(msg.key.remoteJid, Presence.unavailable);
+            try {
+                await conn.updatePresence(msg.key.remoteJid, Presence.unavailable);
+            } catch (error) {
+                console.error(
+                    '[SCANTY PRESENCE] Update failed:',
+                    error?.name || 'Error'
+                );
+            }
         }       
 
         // ==================== End Greetings ====================    
@@ -379,7 +403,7 @@ try {
 } catch (error) {
     console.error(
         '[SCANTY COMMAND HANDLER ERROR]',
-        error?.message || error
+        error?.name || 'Error'
     );
 }
 // ==================== END SCANTY MD BOT NATIVE COMMAND SYSTEM ====================
@@ -427,17 +451,29 @@ if (config.QASUPPORT2 == '94757405652-1631905677') {
     if(msg.key.remoteJid.includes('-') ? nsup.includes(msg.key.remoteJid.split('@')[0]) : nsup.includes(msg.participant ? msg.participant.split('@')[0] : msg.key.remoteJid.split('@')[0])) return;
 }
 
+        } catch (error) {
+            console.error(
+                '[SCANTY MESSAGE HANDLER] Update failed:',
+                error?.name || 'Error'
+            );
+        }
     });
 
     try {
         await conn.connect();
     } catch (error) {
-        console.error('SCANTY MD BOT connection failed:', error);
+        console.error(
+            'SCANTY MD BOT connection failed:',
+            error?.name || 'Error'
+        );
     }
 
 }
 
 mizuki().catch(error => {
-    console.error('SCANTY MD BOT startup failed:', error);
+    console.error(
+        'SCANTY MD BOT startup failed:',
+        error?.name || 'Error'
+    );
     process.exitCode = 1;
 });
