@@ -66,14 +66,21 @@ function makeMediaContent(type, node, buffer) {
             return {
                 image: buffer,
                 caption: node.caption || '📥 Saved by SCANTY MD BOT',
-                mimetype: node.mimetype || 'image/jpeg'
+                mimetype: node.mimetype || 'image/jpeg',
+                ...(node.jpegThumbnail ? { jpegThumbnail: node.jpegThumbnail } : {}),
+                ...(Number.isFinite(node.width) ? { width: node.width } : {}),
+                ...(Number.isFinite(node.height) ? { height: node.height } : {})
             };
 
         case 'video':
             return {
                 video: buffer,
                 caption: node.caption || '📥 Saved by SCANTY MD BOT',
-                mimetype: node.mimetype || 'video/mp4'
+                mimetype: node.mimetype || 'video/mp4',
+                ...(node.jpegThumbnail ? { jpegThumbnail: node.jpegThumbnail } : {}),
+                ...(Number.isFinite(node.width) ? { width: node.width } : {}),
+                ...(Number.isFinite(node.height) ? { height: node.height } : {}),
+                gifPlayback: Boolean(node.gifPlayback)
             };
 
         case 'audio':
@@ -109,15 +116,14 @@ module.exports = {
         try {
             console.log('[SAVE] BWM-style media handler started');
 
-            const ownerJid = conn.user?.jid || conn.user?.id;
-
-            if (!ownerJid) {
-                return reply('❌ Could not identify the bot owner.');
-            }
-
-            const destination = jidNormalizedUser(ownerJid);
+            let destination = message.key?.remoteJid;
+            let savedStatusToOwner = false;
             const quoted = message.quoted;
             const contextInfo = getContextInfo(message.message);
+
+            if (!destination) {
+                return reply('❌ Could not identify this chat.');
+            }
 
             if (!quoted && !contextInfo) {
                 return reply(
@@ -146,6 +152,12 @@ module.exports = {
                     media = getMedia(statusMessage.message);
 
                     if (media) {
+                        const ownerJid = conn.user?.jid || conn.user?.id;
+                        if (ownerJid) {
+                            destination = jidNormalizedUser(ownerJid);
+                            savedStatusToOwner = true;
+                        }
+
                         console.log('[SAVE] Found original media in Status cache');
 
                         buffer = await downloadMedia(
@@ -231,13 +243,15 @@ module.exports = {
                 'bytes'
             );
 
-            return reply('✅ Media saved and sent to your private DM.');
+            return reply(savedStatusToOwner
+                ? '✅ Status media saved to the bot owner’s private chat.'
+                : '✅ Media restored as a normal message in this chat.');
 
         } catch (error) {
             console.error('[SAVE ERROR]', error?.stack || error);
 
             return reply(
-                '❌ Could not save this media. Check the Render logs for SAVE ERROR.'
+                '❌ Could not download or resend this media. It may no longer be available; please try again.'
             );
         }
     }
